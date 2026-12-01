@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync, watch, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, mkdirSync, unlinkSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -49,9 +49,10 @@ function ensureThemeFile(): string {
 	} catch {
 		// Destination does not exist yet.
 	}
+	// Always copy (never symlink): Chromium blocks extension fetches to symlink targets outside dist/.
 	const liveSource = resolveThemeSource()
 	if (liveSource) {
-		symlinkSync(liveSource, dest)
+		copyFileSync(liveSource, dest)
 		return liveSource
 	}
 	copyFileSync(join(root, "src", "shared", "default-theme.json"), dest)

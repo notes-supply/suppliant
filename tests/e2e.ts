@@ -204,6 +204,17 @@ async function run(): Promise<void> {
 	const dlPalette = await evalExpr<number>("document.querySelectorAll('[data-suppliant-overlay=palette]').length")
 	assert(dlPalette === 1, `expected palette on chrome://downloads, got ${dlPalette}`)
 
+	// 3. Verify theme.json is actually fetchable from chrome://newtab (catches symlink-outside-dist bugs!)
+	await call("Page.navigate", { url: "chrome://newtab" })
+	await Bun.sleep(600)
+	const themeCheck = await call("Runtime.evaluate", {
+		awaitPromise: true,
+		returnByValue: true,
+		expression: `(async () => { const r = await fetch("theme.json"); return { ok: r.ok, status: r.status, mode: (await r.json()).mode }; })()`,
+	})
+	const themeVal = themeCheck.result?.result?.value as { ok?: boolean; status?: number; mode?: string } | undefined
+	assert(themeVal?.ok === true && themeVal?.status === 200, `expected theme.json 200 OK, got ${JSON.stringify(themeVal)}`)
+
 	assert(exceptions.length === 0, `expected 0 runtime exceptions, got ${JSON.stringify(exceptions)}`)
 
 	ws.close()

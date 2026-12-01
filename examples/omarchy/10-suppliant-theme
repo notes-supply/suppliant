@@ -1,0 +1,11 @@
+#!/bin/bash
+# Omarchy theme-set hook: copy rendered theme into Suppliant's dist/ so Chromium serves it live.
+# Install with: omarchy hook install theme-set examples/omarchy/10-suppliant-theme
+set -euo pipefail
+
+src="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/suppliant-theme.json"
+dest="${SUPPLIANT_REPO:-$HOME/Projects/browsers/suppliant}/dist/theme.json"
+
+if [[ -f "$src" && -d "$(dirname "$dest")" ]]; then
+  cp "$src" "$dest"
+fi
