@@ -1,0 +1,40 @@
+[tools]
+bun = "1.4.5"
+
+[tasks.build]
+description = "Build minified release extension into dist/"
+run = "bun run build.ts"
+
+[tasks.dev]
+description = "Build unminified dev extension with inline sourcemaps"
+run = "bun run build.ts --dev"
+
+[tasks.watch]
+description = "Watch src/ and ~/.config/suppliant/ and rebuild on change"
+run = "bun run build.ts --dev --watch"
+
+[tasks.test]
+description = "Run unit tests"
+run = "bun test"
+
+[tasks.e2e]
+description = "Run headless Chromium CDP end-to-end tests"
+depends = ["build"]
+run = "bun run tests/e2e.ts"
+
+[tasks.check]
+description = "Run release build, unit tests, and Chromium E2E suite"
+depends = ["build", "test", "e2e"]
+
+[tasks.init-config]
+description = "Create ~/.config/suppliant/config.ts from config.example.ts if missing"
+run = '''
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/suppliant"
+mkdir -p "$dir"
+if [ ! -f "$dir/config.ts" ]; then
+  cp config.example.ts "$dir/config.ts"
+  echo "Created $dir/config.ts"
+else
+  echo "$dir/config.ts already exists"
+fi
+'''

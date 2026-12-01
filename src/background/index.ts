@@ -1,0 +1,508 @@
+import { compiledSiteRules, config, resolveSiteBehavior } from "../config"
+import type { BgRequest, BgResponse, TabPushMessage } from "../shared/types"
+import { forgetTabGoogleAccount, openOrCycleGoogleApp, recordTabGoogleAccount, switchCurrentTabGoogleAccount } from "./google"
+import {
+	handleCrossFrameHintKey,
+	recordFrameHintCount,
+	startCrossFrameHints,
+	stopCrossFrameHints,
+} from "./hints-coordinator"
+import { queryPaletteItems } from "./palette-data"
+import { resetActiveOrigin } from "./site-reset"
+
+const MRU_STORAGE_KEY = "suppliant_mru_tabs"
+const IGNORE_STORAGE_KEY = "suppliant_ignore_overrides"
+
+let mruCache: number[] | null = null
+let mruSaveTimer: ReturnType<typeof setTimeout> | undefined
+let ignoreOverrides: Record<string, boolean> | null = null
+let activePalettePort: chrome.runtime.Port | null = null
+
+// Live in-memory tab-order cache per window so Ctrl+j/k runs in O(1) with ZERO chrome.tabs.query() calls.
+const windowTabs = new Map<number, number[]>()
+const activeTabByWindow = new Map<number, number>()
+const inFlightStepsByWindow = new Map<number, number>()
+let lastFocusedWindowId: number | null = null
+let initialHydration: Promise<void> | null = null
+
+async function hydrateWindowTabs(windowId: number): Promise<number[]> {
+	const tabs = await chrome.tabs.query({ windowId })
+	tabs.sort((a, b) => a.index - b.index)
+	const ids: number[] = []
+	for (const t of tabs) {
+		if (t.id === undefined) continue
+		ids.push(t.id)
+		if (t.active && !(inFlightStepsByWindow.get(windowId) ?? 0)) {
+			activeTabByWindow.set(windowId, t.id)
+		}
+	}
+	windowTabs.set(windowId, ids)
+	return ids
+}
+
+function hydrateAllWindows(): Promise<void> {
+	if (initialHydration) return initialHydration
+	initialHydration = chrome.tabs
+		.query({})
+		.then((tabs) => {
+			const byWin = new Map<number, chrome.tabs.Tab[]>()
+			for (const t of tabs) {
+				let list = byWin.get(t.windowId)
+				if (!list) {
+					list = []
+					byWin.set(t.windowId, list)
+				}
+				list.push(t)
+			}
+			windowTabs.clear()
+			for (const [winId, list] of byWin) {
+				list.sort((a, b) => a.index - b.index)
+				const ids: number[] = []
+				for (const t of list) {
+					if (t.id === undefined) continue
+					ids.push(t.id)
+					if (t.active && !(inFlightStepsByWindow.get(winId) ?? 0)) {
+						activeTabByWindow.set(winId, t.id)
+					}
+				}
+				windowTabs.set(winId, ids)
+			}
+		})
+		.finally(() => {
+			initialHydration = null
+		})
+	return initialHydration
+}
+
+void hydrateAllWindows().catch(() => {})
+
+chrome.runtime.onConnect.addListener((port) => {
+	if (port.name !== "suppliant-palette") return
+	activePalettePort = port
+	port.onDisconnect.addListener(() => {
+		if (activePalettePort === port) activePalettePort = null
+	})
+})
+
+async function reinjectExistingTabs(): Promise<void> {
+	const tabs = await chrome.tabs.query({})
+	for (const tab of tabs) {
+		if (tab.id === undefined || tab.discarded || !tab.url) continue
+		if (!/^(https?:|file:|chrome:)/.test(tab.url)) continue
+		void chrome.scripting
+			.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
+			.catch(() => {})
+	}
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+	void hydrateAllWindows().catch(() => {})
+	void reinjectExistingTabs()
+})
+
+async function getIgnoreOverrides(): Promise<Record<string, boolean>> {
+	if (ignoreOverrides) return ignoreOverrides
+	const stored = await chrome.storage.session.get<Record<string, Record<string, boolean>>>(IGNORE_STORAGE_KEY)
+	ignoreOverrides = stored[IGNORE_STORAGE_KEY] ?? {}
+	return ignoreOverrides
+}
+
+async function saveIgnoreOverrides(map: Record<string, boolean>): Promise<void> {
+	ignoreOverrides = map
+	await chrome.storage.session.set({ [IGNORE_STORAGE_KEY]: map })
+}
+
+async function isTabIgnored(tab: chrome.tabs.Tab): Promise<boolean> {
+	if (tab.id === undefined) return false
+	const map = await getIgnoreOverrides()
+	const key = String(tab.id)
+	if (key in map) return Boolean(map[key])
+	if (!tab.url) return false
+	return resolveSiteBehavior(config.normalKeymaps, compiledSiteRules, tab.url).initialMode === "ignore"
+}
+
+async function setTabIgnore(tab: chrome.tabs.Tab, desired?: boolean): Promise<boolean> {
+	if (tab.id === undefined) return false
+	const next = desired !== undefined ? desired : !(await isTabIgnored(tab))
+	const map = await getIgnoreOverrides()
+	map[String(tab.id)] = next
+	await saveIgnoreOverrides(map)
+
+	const msg: TabPushMessage = { type: "mode.ignoreChanged", enabled: next }
+	void chrome.tabs.sendMessage(tab.id, msg).catch(() => {})
+	return next
+}
+
+async function clearTabIgnore(tabId: number): Promise<void> {
+	const map = await getIgnoreOverrides()
+	const key = String(tabId)
+	if (!(key in map)) return
+	delete map[key]
+	await saveIgnoreOverrides(map)
+}
+
+async function getMru(): Promise<number[]> {
+	if (mruCache) return mruCache
+	const stored = await chrome.storage.session.get<Record<string, number[]>>(MRU_STORAGE_KEY)
+	mruCache = stored[MRU_STORAGE_KEY] ?? []
+	return mruCache
+}
+
+function scheduleMruSave(): void {
+	if (mruSaveTimer !== undefined) clearTimeout(mruSaveTimer)
+	mruSaveTimer = setTimeout(() => {
+		mruSaveTimer = undefined
+		if (mruCache) void chrome.storage.session.set({ [MRU_STORAGE_KEY]: mruCache }).catch(() => {})
+	}, 250)
+}
+
+async function touchMru(tabId: number): Promise<void> {
+	const mru = (await getMru()).filter((id) => id !== tabId)
+	mru.unshift(tabId)
+	if (mru.length > 80) mru.length = 80
+	mruCache = mru
+	scheduleMruSave()
+}
+
+async function removeMru(tabId: number): Promise<void> {
+	const mru = (await getMru()).filter((id) => id !== tabId)
+	mruCache = mru
+	scheduleMruSave()
+}
+
+// Keep windowTabs cache in lockstep with Chrome's tab strip.
+chrome.tabs.onCreated.addListener((tab) => {
+	if (tab.id === undefined) return
+	const list = windowTabs.get(tab.windowId)
+	if (!list) {
+		void hydrateWindowTabs(tab.windowId).catch(() => {})
+		return
+	}
+	const existing = list.indexOf(tab.id)
+	if (existing !== -1) list.splice(existing, 1)
+	list.splice(Math.min(tab.index, list.length), 0, tab.id)
+	if (tab.active) activeTabByWindow.set(tab.windowId, tab.id)
+})
+
+chrome.tabs.onMoved.addListener((tabId, { windowId, toIndex }) => {
+	const list = windowTabs.get(windowId)
+	if (!list) {
+		void hydrateWindowTabs(windowId).catch(() => {})
+		return
+	}
+	const from = list.indexOf(tabId)
+	if (from !== -1) list.splice(from, 1)
+	list.splice(Math.min(toIndex, list.length), 0, tabId)
+})
+
+chrome.tabs.onAttached.addListener((tabId, { newWindowId, newPosition }) => {
+	const list = windowTabs.get(newWindowId)
+	if (!list) {
+		void hydrateWindowTabs(newWindowId).catch(() => {})
+		return
+	}
+	const existing = list.indexOf(tabId)
+	if (existing !== -1) list.splice(existing, 1)
+	list.splice(Math.min(newPosition, list.length), 0, tabId)
+})
+
+chrome.tabs.onDetached.addListener((tabId, { oldWindowId }) => {
+	const list = windowTabs.get(oldWindowId)
+	if (!list) return
+	const idx = list.indexOf(tabId)
+	if (idx !== -1) list.splice(idx, 1)
+})
+
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+	lastFocusedWindowId = windowId
+	// Don't let stale in-flight onActivated events roll back rapid optimistic Ctrl+j/k stepping.
+	if (!(inFlightStepsByWindow.get(windowId) ?? 0)) {
+		activeTabByWindow.set(windowId, tabId)
+	}
+	void touchMru(tabId).catch(() => {})
+})
+
+chrome.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => {
+	if (isWindowClosing) {
+		windowTabs.delete(windowId)
+		activeTabByWindow.delete(windowId)
+	} else {
+		const list = windowTabs.get(windowId)
+		if (list) {
+			const idx = list.indexOf(tabId)
+			if (idx !== -1) list.splice(idx, 1)
+		}
+	}
+	stopCrossFrameHints(tabId)
+	void removeMru(tabId).catch(() => {})
+	void forgetTabGoogleAccount(tabId).catch(() => {})
+	void clearTabIgnore(tabId).catch(() => {})
+})
+
+async function resolveCurrentTab(senderTab?: chrome.tabs.Tab): Promise<chrome.tabs.Tab | undefined> {
+	if (senderTab?.id !== undefined) return senderTab
+	const tabs = await chrome.tabs.query({ active: true, currentWindow: true })
+	return tabs[0]
+}
+
+/**
+ * Zero-query hot-path tab switcher: reads tab order directly from RAM and
+ * optimistically advances `activeTabByWindow` so rapid Ctrl+j/k taps never race.
+ */
+async function stepWindowFast(windowId: number | undefined, currentTabId: number | undefined, delta: number): Promise<void> {
+	if (initialHydration) await initialHydration
+
+	let winId = windowId ?? lastFocusedWindowId
+	if (winId === null || !windowTabs.has(winId)) {
+		const active = (await chrome.tabs.query({ active: true, currentWindow: true }))[0]
+		if (!active) return
+		winId = active.windowId
+		if (active.id !== undefined) activeTabByWindow.set(winId, active.id)
+		if (!windowTabs.has(winId)) await hydrateWindowTabs(winId)
+	}
+
+	const list = windowTabs.get(winId)
+	if (!list || list.length < 2) return
+
+	const activeId = activeTabByWindow.get(winId) ?? currentTabId
+	const idx = activeId !== undefined ? list.indexOf(activeId) : -1
+	if (idx === -1) {
+		const fresh = await hydrateWindowTabs(winId)
+		if (fresh.length < 2) return
+		const freshActive = activeTabByWindow.get(winId)
+		const freshIdx = freshActive !== undefined ? fresh.indexOf(freshActive) : 0
+		const targetId = fresh[(((freshIdx + delta) % fresh.length) + fresh.length) % fresh.length]!
+		activeTabByWindow.set(winId, targetId)
+		await chrome.tabs.update(targetId, { active: true })
+		return
+	}
+
+	const nextId = list[(((idx + delta) % list.length) + list.length) % list.length]!
+	activeTabByWindow.set(winId, nextId)
+	inFlightStepsByWindow.set(winId, (inFlightStepsByWindow.get(winId) ?? 0) + 1)
+	try {
+		await chrome.tabs.update(nextId, { active: true })
+	} catch {
+		await hydrateWindowTabs(winId)
+	} finally {
+		const left = (inFlightStepsByWindow.get(winId) ?? 1) - 1
+		if (left <= 0) inFlightStepsByWindow.delete(winId)
+		else inFlightStepsByWindow.set(winId, left)
+	}
+}
+
+function handleStepCommand(delta: number, cmdTab?: chrome.tabs.Tab): void {
+	if (activePalettePort) {
+		try {
+			const msg: TabPushMessage = { type: "palette.move", delta }
+			activePalettePort.postMessage(msg)
+			return
+		} catch {
+			activePalettePort = null
+		}
+	}
+	void stepWindowFast(cmdTab?.windowId, cmdTab?.id, delta)
+}
+
+chrome.commands.onCommand.addListener((command, tab) => {
+	if (command === "toggle-ignore") {
+		void resolveCurrentTab(tab).then((active) => {
+			if (active) return setTabIgnore(active)
+		})
+		return
+	}
+	if (command === "tab-next") handleStepCommand(1, tab)
+	else if (command === "tab-prev") handleStepCommand(-1, tab)
+})
+
+type RequestHandlerMap = {
+	[K in BgRequest["type"]]: (
+		req: Extract<BgRequest, { type: K }>,
+		tab: chrome.tabs.Tab | undefined,
+		sender: chrome.runtime.MessageSender,
+	) => Promise<BgResponse> | BgResponse
+}
+
+const COMMAND_TO_REQUEST: Record<string, BgRequest> = {
+	"mode.toggleIgnore": { type: "mode.toggleIgnore" },
+	"site.reset": { type: "site.reset" },
+	"google.switchAccount": { type: "google.switchAccount" },
+	"tab.close": { type: "tab.close" },
+	"tab.restore": { type: "tab.restore" },
+	"tab.duplicate": { type: "tab.duplicate" },
+	"tab.pin": { type: "tab.pin" },
+	"tab.mute": { type: "tab.mute" },
+	"tab.alternate": { type: "tab.alternate" },
+	"nav.reloadHard": { type: "nav.reload", bypassCache: true },
+	"extension.reload": { type: "extension.reload" },
+}
+
+const HANDLERS: RequestHandlerMap = {
+	"tab.close": async (req, tab) => {
+		const id = req.tabId ?? tab?.id
+		if (id !== undefined) await chrome.tabs.remove(id)
+		return { ok: true }
+	},
+	"tab.restore": async () => {
+		await chrome.sessions.restore()
+		return { ok: true, toast: "Restored closed tab" }
+	},
+	"tab.step": async (req, tab) => {
+		await stepWindowFast(tab?.windowId, tab?.id, req.delta)
+		return { ok: true }
+	},
+	"tab.edge": async (req, tab) => {
+		if (!tab) return { ok: false }
+		const list = windowTabs.get(tab.windowId) ?? (await hydrateWindowTabs(tab.windowId))
+		const targetId = req.edge === "first" ? list[0] : list[list.length - 1]
+		if (targetId !== undefined) {
+			activeTabByWindow.set(tab.windowId, targetId)
+			await chrome.tabs.update(targetId, { active: true })
+		}
+		return { ok: true }
+	},
+	"tab.alternate": async (_req, tab) => {
+		for (const id of await getMru()) {
+			if (id === tab?.id) continue
+			try {
+				const target = await chrome.tabs.get(id)
+				if (target.id !== undefined) {
+					activeTabByWindow.set(target.windowId, target.id)
+					await chrome.tabs.update(target.id, { active: true })
+					await chrome.windows.update(target.windowId, { focused: true })
+					return { ok: true }
+				}
+			} catch {
+				// Tab no longer exists
+			}
+		}
+		return { ok: true, toast: "No previous tab" }
+	},
+	"tab.open": async (req, tab) => {
+		if (req.newTab) {
+			await chrome.tabs.create({
+				url: req.url,
+				windowId: tab?.windowId,
+				index: tab ? tab.index + 1 : undefined,
+				openerTabId: tab?.id,
+				active: req.active ?? true,
+			})
+		} else if (tab?.id !== undefined) {
+			await chrome.tabs.update(tab.id, { url: req.url })
+		} else {
+			await chrome.tabs.create({ url: req.url, active: true })
+		}
+		return { ok: true }
+	},
+	"tab.activate": async (req) => {
+		if (req.windowId !== undefined) activeTabByWindow.set(req.windowId, req.tabId)
+		await chrome.tabs.update(req.tabId, { active: true })
+		if (req.windowId !== undefined) await chrome.windows.update(req.windowId, { focused: true })
+		return { ok: true }
+	},
+	"tab.duplicate": async (_req, tab) => {
+		if (tab?.id !== undefined) await chrome.tabs.duplicate(tab.id)
+		return { ok: true, toast: "Duplicated tab" }
+	},
+	"tab.pin": async (_req, tab) => {
+		if (tab?.id === undefined) return { ok: false }
+		const next = !tab.pinned
+		await chrome.tabs.update(tab.id, { pinned: next })
+		return { ok: true, toast: next ? "Pinned tab" : "Unpinned tab" }
+	},
+	"tab.mute": async (_req, tab) => {
+		if (tab?.id === undefined) return { ok: false }
+		const next = !tab.mutedInfo?.muted
+		await chrome.tabs.update(tab.id, { muted: next })
+		return { ok: true, toast: next ? "Muted tab" : "Unmuted tab" }
+	},
+	"nav.back": async (req, tab) => {
+		if (tab?.id !== undefined) {
+			const n = Math.min(20, Math.max(1, req.count ?? 1))
+			for (let i = 0; i < n; i++) await chrome.tabs.goBack(tab.id).catch(() => {})
+		}
+		return { ok: true }
+	},
+	"nav.forward": async (req, tab) => {
+		if (tab?.id !== undefined) {
+			const n = Math.min(20, Math.max(1, req.count ?? 1))
+			for (let i = 0; i < n; i++) await chrome.tabs.goForward(tab.id).catch(() => {})
+		}
+		return { ok: true }
+	},
+	"nav.reload": async (req, tab) => {
+		if (tab?.id !== undefined) await chrome.tabs.reload(tab.id, { bypassCache: req.bypassCache })
+		return { ok: true }
+	},
+	"site.reset": async (_req, tab) => ({ ok: true, toast: await resetActiveOrigin(tab) }),
+	"google.open": async (req, tab) => ({
+		ok: true,
+		toast: await openOrCycleGoogleApp(tab, req.accountKey, req.appKey, req.forceNew),
+	}),
+	"google.switchAccount": async (_req, tab) => ({ ok: true, toast: await switchCurrentTabGoogleAccount(tab) }),
+	"google.reportAccount": async (req, _tab, sender) => {
+		if (sender.tab?.id !== undefined) await recordTabGoogleAccount(sender.tab.id, req.accountKey)
+		return { ok: true }
+	},
+	"palette.query": async (req) => ({ ok: true, items: await queryPaletteItems(req.mode, await getMru()) }),
+	"command.run": async (req, _tab, sender) => {
+		if (req.commandId.startsWith("google.open:")) {
+			const [, accountKey, appKey] = req.commandId.split(":")
+			if (accountKey && appKey) return dispatch({ type: "google.open", accountKey, appKey }, sender)
+		}
+		const mapped = COMMAND_TO_REQUEST[req.commandId]
+		if (!mapped) return { ok: false, error: `Unknown command: ${req.commandId}` }
+		return dispatch(mapped, sender)
+	},
+	"mode.toggleIgnore": async (req, tab) => {
+		if (!tab) return { ok: false }
+		return { ok: true, ignored: await setTabIgnore(tab, req.enabled) }
+	},
+	"mode.getIgnore": async (_req, tab) => ({ ok: true, ignored: tab ? await isTabIgnored(tab) : false }),
+	"hints.start": (req, tab) => {
+		if (tab?.id === undefined) return { ok: false }
+		startCrossFrameHints(tab.id, req.action)
+		return { ok: true }
+	},
+	"hints.frameReady": (req, _tab, sender) => {
+		if (sender.tab?.id !== undefined && sender.frameId !== undefined) {
+			recordFrameHintCount(sender.tab.id, sender.frameId, req.sessionId, req.count)
+		}
+		return { ok: true }
+	},
+	"hints.key": (req, tab) => {
+		if (tab?.id !== undefined) handleCrossFrameHintKey(tab.id, req.sessionId, req.key)
+		return { ok: true }
+	},
+	"hints.stop": (req, tab) => {
+		if (tab?.id !== undefined) stopCrossFrameHints(tab.id, req.sessionId)
+		return { ok: true }
+	},
+	"extension.reload": () => {
+		chrome.runtime.reload()
+		return { ok: true }
+	},
+}
+
+async function dispatch<K extends BgRequest["type"]>(
+	req: Extract<BgRequest, { type: K }>,
+	sender: chrome.runtime.MessageSender,
+): Promise<BgResponse> {
+	const tab = await resolveCurrentTab(sender.tab)
+	const handler = HANDLERS[req.type] as (
+		r: Extract<BgRequest, { type: K }>,
+		t: chrome.tabs.Tab | undefined,
+		s: chrome.runtime.MessageSender,
+	) => Promise<BgResponse> | BgResponse
+	return handler(req, tab, sender)
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+	const req = message as BgRequest | null
+	if (!req || typeof req !== "object" || !("type" in req) || !(req.type in HANDLERS)) return false
+
+	dispatch(req, sender)
+		.then((res) => sendResponse(res))
+		.catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+	return true
+})

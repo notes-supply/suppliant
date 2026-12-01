@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "Suppliant",
+  "version": "0.1.0",
+  "description": "Lean, zero-overhead keyboard browser layer for Omarchy Chromium",
+  "permissions": [
+    "tabs",
+    "cookies",
+    "scripting",
+    "history",
+    "bookmarks",
+    "sessions",
+    "storage",
+    "notifications"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "action": {
+    "default_title": "Suppliant Palette",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Space"
+      },
+      "description": "Open Suppliant Palette (works even on restricted pages)"
+    },
+    "tab-next": {
+      "suggested_key": {
+        "default": "Ctrl+J"
+      },
+      "description": "Next tab (or next item when palette is open)"
+    },
+    "tab-prev": {
+      "suggested_key": {
+        "default": "Ctrl+K"
+      },
+      "description": "Previous tab (or previous item when palette is open)"
+    },
+    "toggle-ignore": {
+      "suggested_key": {
+        "default": "Alt+Shift+I"
+      },
+      "description": "Toggle Ignore Mode (pass all keys through to the page)"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["theme.json"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

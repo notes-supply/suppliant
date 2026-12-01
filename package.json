@@ -1,0 +1,15 @@
+{
+  "name": "suppliant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lean, keyboard-driven Chromium extension for notes-supply on Omarchy",
+  "scripts": {
+    "build": "bun run build.ts",
+    "build:dev": "bun run build.ts --dev",
+    "watch": "bun run build.ts --dev --watch",
+    "test": "bun test",
+    "test:e2e": "bun run tests/e2e.ts",
+    "typecheck": "bunx tsc --noEmit"
+  }
+}

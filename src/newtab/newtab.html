@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>New Tab · Suppliant</title>
+	<style>
+		:root {
+			--sup-bg: #1a1b26;
+			--sup-bg-dark: #13141c;
+			--sup-bg-darker: #0e0e14;
+			--sup-bg-light: #24283b;
+			--sup-fg: #a9b1d6;
+			--sup-fg-bright: #c0caf5;
+			--sup-fg-dim: #565f89;
+			--sup-accent: #7aa2f7;
+			--sup-selection: #292e42;
+			--sup-muted: #414868;
+			--sup-blue: #7aa2f7;
+			--sup-green: #9ece6a;
+		}
+		* { box-sizing: border-box; }
+		html, body {
+			margin: 0;
+			height: 100%;
+			background: var(--sup-bg);
+			color: var(--sup-fg);
+			font-family: ui-monospace, "JetBrainsMono Nerd Font", "Cascadia Code", monospace;
+		}
+		body {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+		}
+		.shell {
+			width: min(640px, 90vw);
+			display: flex;
+			flex-direction: column;
+			gap: 20px;
+		}
+		.brand {
+			display: flex;
+			align-items: baseline;
+			justify-content: space-between;
+			border-bottom: 1px solid var(--sup-muted);
+			padding-bottom: 10px;
+		}
+		.brand h1 {
+			margin: 0;
+			font-size: 16px;
+			font-weight: 600;
+			color: var(--sup-fg-bright);
+			letter-spacing: 0.06em;
+			text-transform: lowercase;
+		}
+		.brand span {
+			font-size: 11px;
+			color: var(--sup-fg-dim);
+		}
+		.accounts {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+			gap: 10px;
+		}
+		.card {
+			background: var(--sup-bg-dark);
+			border: 1px solid var(--sup-muted);
+			border-radius: 8px;
+			padding: 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+		}
+		.card-head {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			font-size: 12px;
+			color: var(--sup-fg-bright);
+		}
+		.dot {
+			width: 8px;
+			height: 8px;
+			border-radius: 50%;
+			flex-shrink: 0;
+		}
+		.card-email {
+			font-size: 11px;
+			color: var(--sup-fg-dim);
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.apps {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 6px;
+		}
+		.app-btn {
+			appearance: none;
+			border: 1px solid var(--sup-muted);
+			background: var(--sup-bg);
+			color: var(--sup-fg);
+			font: inherit;
+			font-size: 11px;
+			padding: 5px 9px;
+			border-radius: 5px;
+			cursor: pointer;
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+		}
+		.app-btn:hover {
+			background: var(--sup-selection);
+			border-color: var(--sup-accent);
+			color: var(--sup-fg-bright);
+		}
+		.kbd {
+			font-size: 10px;
+			color: var(--sup-accent);
+		}
+		.hints {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 12px 18px;
+			font-size: 11px;
+			color: var(--sup-fg-dim);
+		}
+		.hints code {
+			color: var(--sup-fg-bright);
+			background: var(--sup-bg-dark);
+			border: 1px solid var(--sup-muted);
+			border-radius: 4px;
+			padding: 1px 5px;
+		}
+	</style>
+</head>
+<body>
+	<main class="shell">
+		<div class="brand">
+			<h1>suppliant</h1>
+			<span>notes-supply · omarchy</span>
+		</div>
+		<section id="accounts" class="accounts"></section>
+		<div class="hints">
+			<span><code>Space Space</code> tabs</span>
+			<span><code>o</code> / <code>O</code> omni</span>
+			<span><code>:</code> commands</span>
+			<span><code>Space d</code> close</span>
+			<span><code>Space cs</code> reset site</span>
+			<span><code>f</code> / <code>s</code> hints</span>
+		</div>
+	</main>
+	<script type="module" src="newtab.js"></script>
+</body>
+</html>
