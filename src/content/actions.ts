@@ -1,6 +1,6 @@
 import { config } from "../config"
 import type { ActionId, BgRequest, BgResponse, HintAction, PaletteMode } from "../shared/types"
-import { englishEmbedUrl } from "../shared/url"
+import { cleanHrefForYank } from "../shared/url"
 import { scrollHalfPage, scrollPage, scrollToEdge } from "./dom"
 
 export interface ActionContext {
@@ -49,7 +49,7 @@ const ACTION_HANDLERS: Record<StaticActionId, ActionHandler> = {
 	"hint.cursor": ({ triggerHints }) => triggerHints("cursor"),
 	"hint.yank": ({ triggerHints }) => triggerHints("yank"),
 
-	"yank.url": ({ copyText }) => void copyText(englishEmbedUrl(location.href)),
+	"yank.url": ({ copyText }) => void copyText(cleanHrefForYank(location.href)),
 
 	"palette.tabs": ({ openPalette }) => openPalette("tabs"),
 	"palette.omni": ({ openPalette }) => openPalette("omni"),

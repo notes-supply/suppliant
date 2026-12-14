@@ -63,6 +63,8 @@ Leader is `<Space>`.
 | `Alt+i` / `Ctrl+Esc` / `<Space>i` / `Alt+Shift+I` | Toggle Ignore mode |
 | `<Space>cs` | Clear active origin storage & cookies |
 
+`yy` (current page) and `yf` (hinted link) copy a [sharing.sh](https://sharing.sh/) link for public X, Instagram, YouTube and Bluesky posts, so Discord, Slack and Telegram show a preview with the caption or title translated to English. Other links copy as-is.
+
 ## License
 
 Licensed under either of:
