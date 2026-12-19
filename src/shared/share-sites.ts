@@ -12,6 +12,7 @@ export const SHARE_SITES: readonly (readonly string[])[] = [
 
 export const SHARE_REQUEST_EVENT = "suppliant:share-request"
 export const SHARE_RESPONSE_EVENT = "suppliant:share-response"
+export const SHARE_COPIED_EVENT = "suppliant:share-copied"
 
 export function shareSite(hostname: string): readonly string[] | undefined {
 	const host = hostname.toLowerCase()

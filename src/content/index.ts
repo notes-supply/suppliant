@@ -112,9 +112,12 @@ async function copyText(text: string): Promise<void> {
 	}
 }
 
+let latestYank = 0
+
 async function yank(href: string): Promise<void> {
+	const id = ++latestYank
 	const res = await sendBg({ type: "share.link", url: href })
-	await copyText(res.url ?? cleanHrefForYank(href))
+	if (id === latestYank) await copyText(res.url ?? cleanHrefForYank(href))
 }
 
 const hints = new HintController({

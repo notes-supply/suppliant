@@ -31,6 +31,6 @@ export async function sharingLink(href: string): Promise<string | null> {
 	const path = shorten(input) ?? (await resolveShortLink(input))
 	if (!path) return null
 	const preview = fetch(`${SHARING_ORIGIN}/preview`, { method: "POST", body: path, credentials: "omit", redirect: "error" })
-	preview.catch(() => {})
+	preview.catch((err) => console.warn("[suppliant] sharing.sh preview failed", err))
 	return SHARING_ORIGIN + path
 }

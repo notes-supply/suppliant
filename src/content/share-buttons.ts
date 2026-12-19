@@ -1,4 +1,4 @@
-import { SHARE_REQUEST_EVENT, SHARE_RESPONSE_EVENT, shareSite } from "../shared/share-sites"
+import { SHARE_COPIED_EVENT, SHARE_REQUEST_EVENT, SHARE_RESPONSE_EVENT, shareSite } from "../shared/share-sites"
 
 const INSTALLED = Symbol.for("suppliant.shareButtons")
 const scope = window as unknown as Record<symbol, boolean | undefined>
@@ -22,6 +22,7 @@ function install(site: readonly string[]): void {
 	const pending = new Map<number, (url: string | null) => void>()
 	let nextId = 0
 	let copy: PageCopy | null = null
+	let clipboardVersion = 0
 
 	document.addEventListener(SHARE_RESPONSE_EVENT, (event) => {
 		const detail: unknown = (event as CustomEvent<unknown>).detail
@@ -64,6 +65,11 @@ function install(site: readonly string[]): void {
 		return (await item.getType("text/plain")).text()
 	}
 
+	async function copyShared(clipboard: Clipboard, url: string): Promise<void> {
+		await writeText.call(clipboard, url)
+		document.dispatchEvent(new CustomEvent(SHARE_COPIED_EVENT, { detail: url }))
+	}
+
 	function selectedText(): string {
 		let active = document.activeElement
 		while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
@@ -74,16 +80,22 @@ function install(site: readonly string[]): void {
 	}
 
 	Clipboard.prototype.writeText = function (this: Clipboard, text: string): Promise<void> {
+		const version = ++clipboardVersion
 		const shared = shareLink(text)
 		if (!shared) return writeText.call(this, text)
-		return shared.then((url) => writeText.call(this, url ?? text))
+		return shared.then((url) => {
+			if (version !== clipboardVersion) return
+			return url ? copyShared(this, url) : writeText.call(this, text)
+		})
 	}
 
 	Clipboard.prototype.write = async function (this: Clipboard, items: ClipboardItems): Promise<void> {
+		const version = ++clipboardVersion
 		const url = await plainText(items)
 			.then(shareLink)
 			.catch(() => null)
-		return url ? writeText.call(this, url) : write.call(this, items)
+		if (version !== clipboardVersion) return
+		return url ? copyShared(this, url) : write.call(this, items)
 	}
 
 	DataTransfer.prototype.setData = function (this: DataTransfer, format: string, data: string): void {
@@ -94,6 +106,7 @@ function install(site: readonly string[]): void {
 	window.addEventListener(
 		"copy",
 		(event) => {
+			clipboardVersion++
 			if (copy && !copy.event) {
 				copy.event = event
 				copy.selection = selectedText()
@@ -113,9 +126,10 @@ function install(site: readonly string[]): void {
 			copy = null
 		}
 		const text = current.event?.defaultPrevented ? current.data : current.selection
+		const version = clipboardVersion
 		if (copied) {
 			void shareLink(text)?.then((url) => {
-				if (url) return writeText.call(navigator.clipboard, url).catch(() => {})
+				if (url && version === clipboardVersion) return copyShared(navigator.clipboard, url).catch(() => {})
 			})
 		}
 		return copied
