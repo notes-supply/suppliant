@@ -84,6 +84,8 @@ const sharePage = `<!doctype html><html><body>
 	<button id="write-other" onclick="navigator.clipboard.writeText('https://youtu.be/jNQXAC9IVRw?si=abc')">Copy video</button>
 	<button id="write-item" onclick="navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob(['https://twitter.com/jack/status/22'], { type: 'text/plain' }) })])">Copy item</button>
 	<button id="exec-copy" onclick="copyWithSelection('https://mobile.x.com/jack/status/21?t=abc')">Copy fallback</button>
+	<button id="permalink" onclick="navigator.clipboard.writeText('https://github.com/notes-supply/sharing-is-caring/blob/main/README.md#L2-L4')">Copy permalink</button>
+	<button id="clone-url" onclick="navigator.clipboard.writeText('https://github.com/notes-supply/sharing-is-caring.git')">Copy clone URL</button>
 	<script>
 		function copyWithSelection(text) {
 			const mark = document.createElement("span")
@@ -128,7 +130,7 @@ const proc = spawn(
 		"--disable-gpu",
 		"--allow-chrome-scheme-url",
 		"--ignore-certificate-errors",
-		`--host-resolver-rules=MAP x.com 127.0.0.1:${shareServer.port}, MAP sharing.sh 127.0.0.1:${shareServer.port}`,
+		`--host-resolver-rules=MAP x.com 127.0.0.1:${shareServer.port}, MAP github.com 127.0.0.1:${shareServer.port}, MAP sharing.sh 127.0.0.1:${shareServer.port}`,
 		`--load-extension=${distDir}`,
 		"--extensions-on-chrome-urls",
 		"about:blank",
@@ -307,10 +309,22 @@ async function run(): Promise<void> {
 		["write-item", "https://sharing.sh/en/x/jack/22"],
 		["exec-copy", "https://sharing.sh/en/x/jack/21"],
 		["write-other", "https://youtu.be/jNQXAC9IVRw?si=abc"],
+		["permalink", "https://github.com/notes-supply/sharing-is-caring/blob/main/README.md#L2-L4"],
 	]
 	for (const [id, expected] of shareCases) {
 		const copied = await clickAndRead(id)
 		assert(copied === expected, `expected #${id} to copy ${expected}, got ${copied}`)
+	}
+
+	await call("Page.navigate", { url: "https://github.com/notes-supply/sharing-is-caring" })
+	await Bun.sleep(900)
+	const githubCases: Array<[string, string]> = [
+		["permalink", "https://sharing.sh/gh/notes-supply/sharing-is-caring/b/main/README.md?L2-L4"],
+		["clone-url", "https://github.com/notes-supply/sharing-is-caring.git"],
+	]
+	for (const [id, expected] of githubCases) {
+		const copied = await clickAndRead(id)
+		assert(copied === expected, `expected #${id} on GitHub to copy ${expected}, got ${copied}`)
 	}
 	assert(previews.includes("/en/x/jack/20"), `expected sharing.sh to prepare the copied preview, got ${JSON.stringify(previews)}`)
 

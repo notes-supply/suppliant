@@ -36,7 +36,9 @@ function install(site: readonly string[]): void {
 		if (typeof text !== "string") return null
 		const link = text.trim()
 		if (!/^https?:\/\/\S+$/i.test(link) || !URL.canParse(link)) return null
-		return shareSite(new URL(link).hostname) === site ? link : null
+		const url = new URL(link)
+		if (url.pathname.endsWith(".git")) return null
+		return shareSite(url.hostname) === site ? link : null
 	}
 
 	function shareLink(text: unknown): Promise<string | null> | null {
