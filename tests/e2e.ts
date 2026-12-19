@@ -316,6 +316,16 @@ async function run(): Promise<void> {
 		assert(copied === expected, `expected #${id} to copy ${expected}, got ${copied}`)
 	}
 
+	const newerCopyWins = async (expression: string): Promise<string> => {
+		await call("Runtime.evaluate", { userGesture: true, expression })
+		await Bun.sleep(400)
+		return readClipboard()
+	}
+	const afterExecCopy = await newerCopyWins("document.getElementById('exec-copy').click(); navigator.clipboard.writeText('newer')")
+	assert(afterExecCopy === "newer", `expected a newer copy to win over the delayed sharing.sh link, got ${afterExecCopy}`)
+	const afterWriteText = await newerCopyWins("document.getElementById('write-text').click(); navigator.clipboard.writeText('newer')")
+	assert(afterWriteText === "newer", `expected a newer copy to win over a pending sharing.sh link, got ${afterWriteText}`)
+
 	await call("Page.navigate", { url: "https://github.com/notes-supply/sharing-is-caring" })
 	await Bun.sleep(900)
 	const githubCases: Array<[string, string]> = [
