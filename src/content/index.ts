@@ -2,12 +2,14 @@ import { compiledSiteRules, config, resolveSiteBehavior } from "../config"
 import { eventToKeyToken, KeySequenceMatcher } from "../shared/keymap"
 import { loadOmarchyTheme } from "../shared/theme"
 import type { ActionId, BgRequest, BgResponse, HintAction, PaletteMode, TabPushMessage } from "../shared/types"
+import { cleanHrefForYank } from "../shared/url"
 import { dispatchContentAction } from "./actions"
 import { blurActiveElement, getDeepActiveElement, isEditableElement } from "./dom"
 import { initGoogleFaviconDecorator } from "./google-favicon"
 import { HintController } from "./hints"
 import { ModeManager } from "./modes"
 import { PaletteOverlay } from "./palette"
+import { initShareBridge } from "./share-bridge"
 import { applyHudTheme, setModeBadge, showToast } from "./toast"
 
 // Cleanly tear down any previous instance (e.g. after live extension reload).
@@ -110,9 +112,14 @@ async function copyText(text: string): Promise<void> {
 	}
 }
 
+async function yank(href: string): Promise<void> {
+	const res = await sendBg({ type: "share.link", url: href })
+	await copyText(res.url ?? cleanHrefForYank(href))
+}
+
 const hints = new HintController({
 	onOpenNewTab: (url) => void sendBg({ type: "tab.open", url, newTab: true, active: false }),
-	onYank: (url) => void copyText(url),
+	onYank: (href) => void yank(href),
 	onRequestExit: () => {
 		if (modes.mode === "hint") exitTransientMode()
 		else hints.clear()
@@ -164,7 +171,7 @@ function runAction(action: ActionId, count = 1): void {
 	dispatchContentAction(action, {
 		count,
 		sendBg,
-		copyText,
+		yank,
 		openPalette,
 		triggerHints,
 		enterManualInsert: () => modes.enter("insert", { lock: true }),
@@ -384,3 +391,4 @@ if (window === window.top) {
 }
 
 initGoogleFaviconDecorator(signal)
+initShareBridge(signal, sendBg, (url) => showToast(`Copied: ${url}`))

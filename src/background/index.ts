@@ -1,4 +1,5 @@
 import { compiledSiteRules, config, resolveSiteBehavior } from "../config"
+import { shareSite } from "../shared/share-sites"
 import type { BgRequest, BgResponse, TabPushMessage } from "../shared/types"
 import { forgetTabGoogleAccount, openOrCycleGoogleApp, recordTabGoogleAccount, switchCurrentTabGoogleAccount } from "./google"
 import {
@@ -8,6 +9,7 @@ import {
 	stopCrossFrameHints,
 } from "./hints-coordinator"
 import { queryPaletteItems } from "./palette-data"
+import { sharingLink } from "./sharing"
 import { resetActiveOrigin } from "./site-reset"
 
 const MRU_STORAGE_KEY = "suppliant_mru_tabs"
@@ -92,6 +94,11 @@ async function reinjectExistingTabs(): Promise<void> {
 		void chrome.scripting
 			.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
 			.catch(() => {})
+		if (URL.canParse(tab.url) && shareSite(new URL(tab.url).hostname)) {
+			void chrome.scripting
+				.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["share-buttons.js"], world: "MAIN" })
+				.catch(() => {})
+		}
 	}
 }
 
@@ -477,6 +484,13 @@ const HANDLERS: RequestHandlerMap = {
 	"hints.stop": (req, tab) => {
 		if (tab?.id !== undefined) stopCrossFrameHints(tab.id, req.sessionId)
 		return { ok: true }
+	},
+	"share.link": async (req) => {
+		const url = await sharingLink(req.url).catch((err) => {
+			console.warn("[suppliant] sharing.sh link failed", err)
+			return null
+		})
+		return url ? { ok: true, url } : { ok: false }
 	},
 	"extension.reload": () => {
 		chrome.runtime.reload()

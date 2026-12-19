@@ -26,6 +26,17 @@ run = "bun run tests/e2e.ts"
 description = "Run release build, unit tests, and Chromium E2E suite"
 depends = ["build", "test", "e2e"]
 
+[tasks.update-sharing-links]
+description = "Vendor sharing.sh's link parser (Wasm) from https://sharing.sh/right-click.zip"
+run = '''
+zip="$(mktemp)"
+trap 'rm -f "$zip"' EXIT
+curl -fsSL https://sharing.sh/right-click.zip -o "$zip"
+mkdir -p vendor/sharing-links
+unzip -o -j -q "$zip" links.js links_bg.wasm LICENSE -d vendor/sharing-links
+chmod 644 vendor/sharing-links/links.js vendor/sharing-links/links_bg.wasm vendor/sharing-links/LICENSE
+'''
+
 [tasks.init-config]
 description = "Create ~/.config/suppliant/config.ts from config.example.ts if missing"
 run = '''
