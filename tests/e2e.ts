@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { spawn } from "bun"
+import { spawn, spawnSync } from "bun"
 
 const distDir = join(import.meta.dir, "..", "dist")
 const port = 19331
@@ -57,6 +57,63 @@ const server = Bun.serve({
 	},
 })
 
+const certDir = mkdtempSync(join(tmpdir(), "suppliant-e2e-tls-"))
+const certFile = join(certDir, "cert.pem")
+const keyFile = join(certDir, "key.pem")
+const openssl = spawnSync([
+	"openssl",
+	"req",
+	"-x509",
+	"-newkey",
+	"rsa:2048",
+	"-nodes",
+	"-days",
+	"1",
+	"-subj",
+	"/CN=x.com",
+	"-keyout",
+	keyFile,
+	"-out",
+	certFile,
+])
+if (openssl.exitCode !== 0) throw new Error(`openssl failed: ${openssl.stderr}`)
+
+const previews: string[] = []
+const sharePage = `<!doctype html><html><body>
+	<button id="write-text" onclick="navigator.clipboard.writeText('https://x.com/jack/status/20?s=20')">Copy link</button>
+	<button id="write-other" onclick="navigator.clipboard.writeText('https://youtu.be/jNQXAC9IVRw?si=abc')">Copy video</button>
+	<button id="write-item" onclick="navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob(['https://twitter.com/jack/status/22'], { type: 'text/plain' }) })])">Copy item</button>
+	<button id="exec-copy" onclick="copyWithSelection('https://mobile.x.com/jack/status/21?t=abc')">Copy fallback</button>
+	<script>
+		function copyWithSelection(text) {
+			const mark = document.createElement("span")
+			mark.textContent = text
+			mark.addEventListener("copy", (event) => event.stopPropagation())
+			document.body.appendChild(mark)
+			const range = document.createRange()
+			range.selectNodeContents(mark)
+			getSelection().removeAllRanges()
+			getSelection().addRange(range)
+			document.execCommand("copy")
+			getSelection().removeAllRanges()
+			mark.remove()
+		}
+	</script>
+</body></html>`
+
+const shareServer = Bun.serve({
+	port: 0,
+	tls: { cert: Bun.file(certFile), key: Bun.file(keyFile) },
+	async fetch(req) {
+		const url = new URL(req.url)
+		if (url.hostname === "sharing.sh" && url.pathname === "/preview") {
+			previews.push(await req.text())
+			return new Response(null, { status: 204 })
+		}
+		return new Response(sharePage, { headers: { "content-type": "text/html" } })
+	},
+})
+
 function assert(cond: unknown, msg: string): void {
 	if (!cond) throw new Error(`E2E assertion failed: ${msg}`)
 }
@@ -70,6 +127,8 @@ const proc = spawn(
 		"--no-first-run",
 		"--disable-gpu",
 		"--allow-chrome-scheme-url",
+		"--ignore-certificate-errors",
+		`--host-resolver-rules=MAP x.com 127.0.0.1:${shareServer.port}, MAP sharing.sh 127.0.0.1:${shareServer.port}`,
 		`--load-extension=${distDir}`,
 		"--extensions-on-chrome-urls",
 		"about:blank",
@@ -215,10 +274,52 @@ async function run(): Promise<void> {
 	const themeVal = themeCheck.result?.result?.value as { ok?: boolean; status?: number; mode?: string } | undefined
 	assert(themeVal?.ok === true && themeVal?.status === 200, `expected theme.json 200 OK, got ${JSON.stringify(themeVal)}`)
 
+	await call("Emulation.setFocusEmulationEnabled", { enabled: true })
+
+	const readClipboard = async (): Promise<string> => {
+		await evalExpr(
+			"(() => { const area = document.createElement('textarea'); area.id = 'paste-target'; document.body.appendChild(area); area.focus() })()",
+		)
+		await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", modifiers: 2, commands: ["paste"] })
+		await call("Input.dispatchKeyEvent", { type: "keyUp", key: "v", code: "KeyV", modifiers: 2 })
+		const text = await evalExpr<string>("(() => { const area = document.getElementById('paste-target'); area.remove(); return area.value })()")
+		await tapKey("Escape", "Escape")
+		return text
+	}
+	const clickAndRead = async (id: string): Promise<string> => {
+		await call("Runtime.evaluate", { userGesture: true, expression: "navigator.clipboard.writeText('cleared')" })
+		await call("Runtime.evaluate", { userGesture: true, expression: `document.getElementById(${JSON.stringify(id)}).click()` })
+		await Bun.sleep(400)
+		return readClipboard()
+	}
+
+	await call("Page.navigate", { url: "https://x.com/jack/status/20?s=19" })
+	await Bun.sleep(900)
+
+	await tapKey("y", "KeyY")
+	await tapKey("y", "KeyY")
+	await Bun.sleep(400)
+	const yanked = await readClipboard()
+	assert(yanked === "https://sharing.sh/en/x/jack/20", `expected yy to copy the sharing.sh link, got ${yanked}`)
+
+	const shareCases: Array<[string, string]> = [
+		["write-text", "https://sharing.sh/en/x/jack/20"],
+		["write-item", "https://sharing.sh/en/x/jack/22"],
+		["exec-copy", "https://sharing.sh/en/x/jack/21"],
+		["write-other", "https://youtu.be/jNQXAC9IVRw?si=abc"],
+	]
+	for (const [id, expected] of shareCases) {
+		const copied = await clickAndRead(id)
+		assert(copied === expected, `expected #${id} to copy ${expected}, got ${copied}`)
+	}
+	assert(previews.includes("/en/x/jack/20"), `expected sharing.sh to prepare the copied preview, got ${JSON.stringify(previews)}`)
+
 	assert(exceptions.length === 0, `expected 0 runtime exceptions, got ${JSON.stringify(exceptions)}`)
 
 	ws.close()
-	console.log("✓ E2E passed: 5j count scroll, cross-frame hints + Esc, Alt+i ignore mode, palette on HTTP & chrome://downloads (0 exceptions)")
+	console.log(
+		"✓ E2E passed: 5j count scroll, cross-frame hints + Esc, Alt+i ignore mode, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
+	)
 }
 
 try {
@@ -226,8 +327,10 @@ try {
 } finally {
 	proc.kill()
 	server.stop()
+	shareServer.stop()
 	try {
 		rmSync(profileDir, { recursive: true, force: true })
+		rmSync(certDir, { recursive: true, force: true })
 	} catch {
 		// ignore cleanup race
 	}

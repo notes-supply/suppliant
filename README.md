@@ -31,7 +31,7 @@ Load `dist/` as an unpacked extension in `chrome://extensions` (or pass `--load-
 mise run build        # release build -> dist/
 mise run watch        # dev build + watch src/ and ~/.config/suppliant/
 mise run test         # unit tests
-mise run e2e          # headless Chromium CDP E2E suite
+mise run e2e          # headless Chromium CDP E2E suite (needs openssl)
 mise run check        # build + unit + E2E
 ```
 
@@ -63,7 +63,11 @@ Leader is `<Space>`.
 | `Alt+i` / `Ctrl+Esc` / `<Space>i` / `Alt+Shift+I` | Toggle Ignore mode |
 | `<Space>cs` | Clear active origin storage & cookies |
 
-`yy` (current page) and `yf` (hinted link) copy a [sharing.sh](https://sharing.sh/) link for public X, Instagram, YouTube and Bluesky posts, so Discord, Slack and Telegram show a preview with the caption or title translated to English. Other links copy as-is.
+`yy` (current page) and `yf` (hinted link) copy the [sharing.sh](https://sharing.sh/) link for anything sharing.sh can preview, such as posts, videos, Reddit threads, SoundCloud tracks, GitHub, Hugging Face, papers and Claude artifacts. Discord, Slack and Telegram then show a preview, with captions and titles translated to English. Other links copy as-is.
+
+On X, YouTube, Instagram, Bluesky, Reddit, SoundCloud, Claude and ChatGPT, the site's own share and copy-link buttons copy the sharing.sh link as well when the link points at that site.
+
+Suppliant converts links locally with sharing.sh's own parser in [`vendor/sharing-links`](vendor/sharing-links). Only Reddit and SoundCloud app short links ask sharing.sh to resolve them. Each copied link also asks sharing.sh to prepare its preview. Run `mise run update-sharing-links` to pick up new sharing.sh link types.
 
 ## License
 

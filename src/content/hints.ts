@@ -2,7 +2,6 @@ import { config } from "../config"
 import { generateHintLabels } from "../shared/hints"
 import { getCachedTheme, themeToCssVars } from "../shared/theme"
 import type { HintAction } from "../shared/types"
-import { cleanHrefForYank } from "../shared/url"
 import { isEditableElement } from "./dom"
 
 export { generateHintLabels }
@@ -259,7 +258,7 @@ export class HintController {
 	constructor(
 		private readonly callbacks: {
 			onOpenNewTab: (url: string) => void
-			onYank: (url: string) => void
+			onYank: (href: string) => void
 			onRequestExit: () => void
 			onMultiFrameKey?: (sessionId: number, key: string) => void
 			onMultiFrameStop?: (sessionId: number) => void
@@ -421,7 +420,7 @@ export class HintController {
 		if (action === "yank") {
 			const anchor = el.closest("a[href]") as HTMLAnchorElement | null
 			const rawHref = anchor?.href || el.getAttribute("href") || ""
-			if (rawHref) this.callbacks.onYank(cleanHrefForYank(rawHref))
+			if (rawHref) this.callbacks.onYank(rawHref)
 			return
 		}
 

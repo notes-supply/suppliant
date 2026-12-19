@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, unlinkSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { shareSiteMatches } from "./src/shared/share-sites"
 
 const root = import.meta.dir
 const dist = join(root, "dist")
@@ -16,6 +17,7 @@ const omarchyThemeFile = join(stateHome, "omarchy", "current", "theme", "supplia
 const entrypoints = [
 	{ in: join(root, "src", "background", "index.ts"), out: "background.js", format: "esm" as const },
 	{ in: join(root, "src", "content", "index.ts"), out: "content.js", format: "iife" as const },
+	{ in: join(root, "src", "content", "share-buttons.ts"), out: "share-buttons.js", format: "iife" as const },
 	{ in: join(root, "src", "newtab", "newtab.ts"), out: "newtab.js", format: "esm" as const },
 	{ in: join(root, "src", "popup", "popup.ts"), out: "popup.js", format: "esm" as const },
 ]
@@ -89,7 +91,7 @@ async function writeManifest(): Promise<boolean> {
 	const raw = await Bun.file(join(root, "manifest.json")).text()
 	const manifest = JSON.parse(raw) as {
 		host_permissions?: string[]
-		content_scripts?: Array<{ matches?: string[] }>
+		content_scripts?: Array<Record<string, unknown> & { matches?: string[] }>
 	}
 	let enableChromeUrls = process.env.SUPPLIANT_CHROME_URLS === "1"
 	if (!enableChromeUrls && existsSync(userConfigFile)) {
@@ -109,6 +111,13 @@ async function writeManifest(): Promise<boolean> {
 			first.matches.push("chrome://*/*")
 		}
 	}
+	manifest.content_scripts?.push({
+		matches: shareSiteMatches(),
+		js: ["share-buttons.js"],
+		run_at: "document_start",
+		all_frames: true,
+		world: "MAIN",
+	})
 	writeFileSync(join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
 	return enableChromeUrls
 }
@@ -137,6 +146,7 @@ async function buildOnce() {
 	const chromeUrlsEnabled = await writeManifest()
 	copyFileSync(join(root, "src", "newtab", "newtab.html"), join(dist, "newtab.html"))
 	copyFileSync(join(root, "src", "popup", "popup.html"), join(dist, "popup.html"))
+	copyFileSync(join(root, "vendor", "sharing-links", "links_bg.wasm"), join(dist, "links_bg.wasm"))
 	const themeSource = ensureThemeFile()
 	syncUserConfigTypes()
 

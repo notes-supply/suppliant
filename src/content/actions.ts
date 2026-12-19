@@ -1,12 +1,11 @@
 import { config } from "../config"
 import type { ActionId, BgRequest, BgResponse, HintAction, PaletteMode } from "../shared/types"
-import { cleanHrefForYank } from "../shared/url"
 import { scrollHalfPage, scrollPage, scrollToEdge } from "./dom"
 
 export interface ActionContext {
 	count: number
 	sendBg: (req: BgRequest) => Promise<BgResponse>
-	copyText: (text: string) => Promise<void>
+	yank: (href: string) => Promise<void>
 	openPalette: (mode: PaletteMode) => void
 	triggerHints: (action: HintAction) => void
 	enterManualInsert: () => void
@@ -49,7 +48,7 @@ const ACTION_HANDLERS: Record<StaticActionId, ActionHandler> = {
 	"hint.cursor": ({ triggerHints }) => triggerHints("cursor"),
 	"hint.yank": ({ triggerHints }) => triggerHints("yank"),
 
-	"yank.url": ({ copyText }) => void copyText(cleanHrefForYank(location.href)),
+	"yank.url": ({ yank }) => void yank(location.href),
 
 	"palette.tabs": ({ openPalette }) => openPalette("tabs"),
 	"palette.omni": ({ openPalette }) => openPalette("omni"),

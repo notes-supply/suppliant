@@ -166,6 +166,7 @@ declare namespace chrome {
 		function executeScript(injection: {
 			target: { tabId: number; allFrames?: boolean; frameIds?: number[] }
 			files: string[]
+			world?: "ISOLATED" | "MAIN"
 		}): Promise<Array<{ frameId: number; result?: unknown }>>
 	}
 

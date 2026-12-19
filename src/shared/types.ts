@@ -124,6 +124,7 @@ export type BgRequest =
 	| { type: "hints.frameReady"; sessionId: number; count: number }
 	| { type: "hints.key"; sessionId: number; key: string }
 	| { type: "hints.stop"; sessionId: number }
+	| { type: "share.link"; url: string }
 	| { type: "extension.reload" }
 
 export interface BgResponse {
@@ -132,6 +133,7 @@ export interface BgResponse {
 	items?: PaletteItem[]
 	ignored?: boolean
 	handled?: boolean
+	url?: string
 	error?: string
 }
 
