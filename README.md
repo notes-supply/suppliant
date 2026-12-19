@@ -65,7 +65,7 @@ Leader is `<Space>`.
 
 `yy` (current page) and `yf` (hinted link) copy the [sharing.sh](https://sharing.sh/) link for anything sharing.sh can preview, such as posts, videos, Reddit threads, SoundCloud tracks, GitHub, Hugging Face, papers and Claude artifacts. Discord, Slack and Telegram then show a preview, with captions and titles translated to English. Other links copy as-is.
 
-On X, YouTube, Instagram, Bluesky, Reddit, SoundCloud, Claude and ChatGPT, the site's own share and copy-link buttons copy the sharing.sh link as well when the link points at that site.
+On X, YouTube, Instagram, Bluesky, Reddit, SoundCloud, Claude, ChatGPT and GitHub, the site's own share and copy-link buttons copy the sharing.sh link as well when the link points at that site. Git clone URLs copy as-is.
 
 Suppliant converts links locally with sharing.sh's own parser in [`vendor/sharing-links`](vendor/sharing-links). Only Reddit and SoundCloud app short links ask sharing.sh to resolve them. Each copied link also asks sharing.sh to prepare its preview. Run `mise run update-sharing-links` to pick up new sharing.sh link types.
 

@@ -7,6 +7,7 @@ export const SHARE_SITES: readonly (readonly string[])[] = [
 	["soundcloud.com"],
 	["claude.ai"],
 	["chatgpt.com", "chatgpt.site"],
+	["github.com"],
 ]
 
 export const SHARE_REQUEST_EVENT = "suppliant:share-request"
