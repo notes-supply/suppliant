@@ -1,6 +1,6 @@
 import { config } from "../config"
 import { ARDIA_TOPICS } from "../shared/ardia"
-import { type OmniPage, type OmniResult, pageKey, rankOmni } from "../shared/omnibox"
+import { buildLibrary, type OmniPage, type OmniResult, pageKey, rankOmni } from "../shared/omnibox"
 import type { TabRef } from "../shared/types"
 import { resolveOmniInput } from "../shared/url"
 import { ardiaTabs, bridge } from "./ardia"
@@ -37,33 +37,29 @@ async function bookmarks(): Promise<Link[]> {
 	return flattenBookmarks(await chrome.bookmarks.getTree(), [])
 }
 
+let libraryLoad: Promise<Map<string, OmniPage>> | null = null
+
+function refreshLibrary(): Promise<Map<string, OmniPage>> {
+	libraryLoad ??= Promise.all([chrome.history.search({ text: "", startTime: 0, maxResults: HISTORY_LIMIT }), bookmarks()])
+		.then(([history, marks]) => {
+			const pages = buildLibrary(history, marks)
+			library = { at: Date.now(), pages }
+			return pages
+		})
+		.finally(() => {
+			libraryLoad = null
+		})
+	return libraryLoad
+}
+
 async function loadLibrary(): Promise<Map<string, OmniPage>> {
-	if (library && Date.now() - library.at < HISTORY_TTL_MS) return library.pages
-	const [history, marks] = await Promise.all([
-		chrome.history.search({ text: "", startTime: 0, maxResults: HISTORY_LIMIT }),
-		bookmarks(),
-	])
-	const pages = new Map<string, OmniPage>()
-	const page = (url: string, title: string) => {
-		const key = pageKey(url)
-		let found = pages.get(key)
-		if (!found) {
-			found = { url, title, visits: 0, lastVisit: 0, bookmarked: false }
-			pages.set(key, found)
-		} else if (!found.title && title) {
-			found.title = title
-		}
-		return found
-	}
-	for (const item of history) {
-		if (!item.url) continue
-		const found = page(item.url, item.title ?? "")
-		found.visits += item.visitCount ?? 0
-		found.lastVisit = Math.max(found.lastVisit, item.lastVisitTime ?? 0)
-	}
-	for (const mark of marks) page(mark.url, mark.title).bookmarked = true
-	library = { at: Date.now(), pages }
-	return pages
+	if (library && (libraryLoad || Date.now() - library.at < HISTORY_TTL_MS)) return library.pages
+	return libraryLoad ?? refreshLibrary()
+}
+
+export function refreshOmniData(): void {
+	openTabs = null
+	void refreshLibrary().catch(() => {})
 }
 
 export function forgetOpenTabs(): void {
@@ -102,7 +98,7 @@ async function suggestions(query: string): Promise<string[]> {
 	}
 }
 
-export async function omniSearch(query: string, withSuggestions: boolean, currentUrl?: string): Promise<OmniResult> {
+export async function omniSearch(query: string, withSuggestions: boolean, complete: boolean, currentUrl?: string): Promise<OmniResult> {
 	const [library, tabs, suggested] = await Promise.all([
 		loadLibrary(),
 		loadTabs(),
@@ -128,5 +124,6 @@ export async function omniSearch(query: string, withSuggestions: boolean, curren
 		searchLabel: engine?.name ?? "Web",
 		directUrl: resolved === searchUrl(query.trim()) ? undefined : resolved,
 		suggestions: suggested,
+		complete,
 	})
 }

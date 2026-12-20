@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type OmniOptions, type OmniPage, pageKey, rankOmni, scoreWord, scoreWords } from "../src/shared/omnibox"
+import { buildLibrary, type OmniOptions, type OmniPage, pageKey, rankOmni, scoreWord, scoreWords } from "../src/shared/omnibox"
 
 const now = Date.UTC(2026, 11, 20)
 const day = 86_400_000
@@ -41,6 +41,31 @@ describe("omnibox ranking", () => {
 		expect(result.items[0]?.url).toBe("https://github.com/")
 		expect(result.items[1]?.kind).toBe("search")
 		expect(result.items.length).toBeLessThanOrEqual(8)
+	})
+
+	test("keeps the typed address and drops the completion once it's rejected", () => {
+		const pages = [page("https://example.com/foobar", "Foobar", 5)]
+		const typed = { ...options, directUrl: "https://example.com/foo" }
+		const completed = rankOmni("example.com/foo", pages, typed)
+		expect(completed.complete).toBe("example.com/foobar")
+		expect(completed.items.slice(0, 3).map((item) => item.url)).toEqual([
+			"https://example.com/foobar",
+			"https://example.com/foo",
+			"https://search.example/?q=example.com%2Ffoo",
+		])
+		const rejected = rankOmni("example.com/foo", pages, { ...typed, complete: false })
+		expect(rejected.complete).toBeUndefined()
+		expect(rejected.items[0]?.url).toBe("https://example.com/foo")
+	})
+
+	test("matches and shows a bookmark's own title next to the page's title", () => {
+		const library = buildLibrary(
+			[{ url: "https://docs.example.com/array", title: "Array Reference", visitCount: 3, lastVisitTime: now - day }],
+			[{ url: "https://docs.example.com/array", title: "My Work Handbook" }],
+		)
+		const pages = [...library.values()]
+		expect(rankOmni("handbook", pages, options).items.find((item) => item.url === "https://docs.example.com/array")?.title).toBe("My Work Handbook")
+		expect(rankOmni("array reference", pages, options).items.some((item) => item.url === "https://docs.example.com/array")).toBe(true)
 	})
 
 	test("offers the open tab instead of a new page when the completed site is open", () => {

@@ -6,6 +6,7 @@ export interface OmniPage {
 	visits: number
 	lastVisit: number
 	bookmarked: boolean
+	bookmarkTitle?: string
 	tabId?: TabRef
 	windowId?: number
 	current?: boolean
@@ -23,6 +24,41 @@ export interface OmniOptions {
 	searchLabel: string
 	directUrl?: string
 	suggestions?: string[]
+	complete?: boolean
+}
+
+export interface HistoryLink {
+	url?: string
+	title?: string
+	visitCount?: number
+	lastVisitTime?: number
+}
+
+export function buildLibrary(history: HistoryLink[], bookmarks: Array<{ url: string; title: string }>): Map<string, OmniPage> {
+	const pages = new Map<string, OmniPage>()
+	const page = (url: string, title: string) => {
+		const key = pageKey(url)
+		let found = pages.get(key)
+		if (!found) {
+			found = { url, title, visits: 0, lastVisit: 0, bookmarked: false }
+			pages.set(key, found)
+		} else if (!found.title && title) {
+			found.title = title
+		}
+		return found
+	}
+	for (const item of history) {
+		if (!item.url) continue
+		const found = page(item.url, item.title ?? "")
+		found.visits += item.visitCount ?? 0
+		found.lastVisit = Math.max(found.lastVisit, item.lastVisitTime ?? 0)
+	}
+	for (const mark of bookmarks) {
+		const found = page(mark.url, mark.title)
+		found.bookmarked = true
+		if (mark.title && mark.title !== found.title) found.bookmarkTitle = mark.title
+	}
+	return pages
 }
 
 const STRONG_MATCH = 40
@@ -134,7 +170,7 @@ function pageItem(page: OmniPage): PaletteItem {
 	return {
 		id: `omni:${pageKey(page.url)}`,
 		kind: open ? "tab" : page.bookmarked ? "bookmark" : "history",
-		title: page.title || displayUrl(page.url),
+		title: page.bookmarkTitle || page.title || displayUrl(page.url),
 		subtitle: page.url,
 		url: page.url,
 		tabId: page.tabId,
@@ -159,7 +195,8 @@ export function rankOmni(input: string, pages: OmniPage[], options: OmniOptions)
 
 	const scored: Scored[] = []
 	for (const page of pages) {
-		const match = scoreWords(query, displayUrl(page.url).toLowerCase(), page.title.toLowerCase())
+		const url = displayUrl(page.url).toLowerCase()
+		const match = Math.max(scoreWords(query, url, page.title.toLowerCase()), page.bookmarkTitle ? scoreWords(query, url, page.bookmarkTitle.toLowerCase()) : 0)
 		if (match > 0) scored.push({ page, match, score: pageScore(match, page, options.now) })
 	}
 	scored.sort(byRank)
@@ -172,7 +209,10 @@ export function rankOmni(input: string, pages: OmniPage[], options: OmniOptions)
 		items.push(item)
 	}
 
-	const completion = input.endsWith(" ") ? null : inlineCompletion(input.trim(), scored)
+	const direct: PaletteItem | null = options.directUrl
+		? { id: `omni:${pageKey(options.directUrl)}`, kind: "search", title: input.trim(), subtitle: "Go to address", url: options.directUrl }
+		: null
+	const completion = options.complete === false || input.endsWith(" ") ? null : inlineCompletion(input.trim(), scored)
 	if (completion) {
 		const completedUrl = completedAddress(completion.page.page.url, completion.text)
 		const openTab = pages.find((page) => page.tabId !== undefined && pageKey(page.url) === pageKey(completedUrl))
@@ -187,11 +227,10 @@ export function rankOmni(input: string, pages: OmniPage[], options: OmniOptions)
 						url: completedUrl,
 					},
 		)
-	} else if (options.directUrl) {
-		push({ id: "omni:direct", kind: "search", title: input.trim(), subtitle: "Go to address", url: options.directUrl })
-	} else if (scored[0] && scored[0].match >= STRONG_MATCH) {
+	} else if (!direct && scored[0] && scored[0].match >= STRONG_MATCH) {
 		push(pageItem(scored[0].page))
 	}
+	if (direct) push(direct)
 	push(searchItem(input.trim(), options))
 
 	const pagesOnly = scored.filter((s) => s.page.tabId === undefined)

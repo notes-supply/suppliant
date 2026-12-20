@@ -11,7 +11,7 @@ import {
 	startCrossFrameHints,
 	stopCrossFrameHints,
 } from "./hints-coordinator"
-import { forgetOpenTabs, omniSearch } from "./omnibox"
+import { forgetOpenTabs, omniSearch, refreshOmniData } from "./omnibox"
 import { queryPaletteItems } from "./palette-data"
 import { sharingLink } from "./sharing"
 import { resetActiveOrigin } from "./site-reset"
@@ -586,10 +586,11 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true }
 	},
 	"palette.query": async (req) => {
-		if (req.mode === "omni" || req.mode === "omni-newtab") forgetOpenTabs()
-		return { ok: true, items: await queryPaletteItems(req.mode, getMru) }
+		const items = await queryPaletteItems(req.mode, getMru)
+		if (req.mode === "omni" || req.mode === "omni-newtab") refreshOmniData()
+		return { ok: true, items }
 	},
-	"palette.omni": async (req, tab) => ({ ok: true, ...(await omniSearch(req.query, req.suggest, tab?.url)) }),
+	"palette.omni": async (req, tab) => ({ ok: true, ...(await omniSearch(req.query, req.suggest, req.complete, tab?.url)) }),
 	"command.run": async (req, _tab, sender) => {
 		if (req.commandId.startsWith("google.open:")) {
 			const [, accountKey, appKey] = req.commandId.split(":")

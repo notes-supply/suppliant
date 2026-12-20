@@ -120,7 +120,7 @@ export type BgRequest =
 	| { type: "google.switchAccount" }
 	| { type: "google.reportAccount"; accountKey: string | null }
 	| { type: "palette.query"; mode: PaletteMode }
-	| { type: "palette.omni"; query: string; suggest: boolean }
+	| { type: "palette.omni"; query: string; suggest: boolean; complete: boolean }
 	| { type: "command.run"; commandId: string }
 	| { type: "mode.toggleIgnore"; enabled?: boolean }
 	| { type: "mode.getIgnore" }
