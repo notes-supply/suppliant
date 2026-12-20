@@ -1,4 +1,3 @@
-import { config } from "../config"
 import { fuzzyScore } from "../shared/fuzzy"
 import { getCachedTheme, themeToCssVars } from "../shared/theme"
 import type { BgRequest, BgResponse, PaletteItem, PaletteMode } from "../shared/types"
@@ -189,6 +188,9 @@ export class PaletteWidget {
 	private allItems: PaletteItem[] = []
 	private filtered: PaletteItem[] = []
 	private selectedIndex = 0
+	private typed = ""
+	private omniSeq = 0
+	private suggestTimer: ReturnType<typeof setTimeout> | undefined
 	private inputEl!: HTMLInputElement
 	private badgeEl!: HTMLSpanElement
 	private countEl!: HTMLSpanElement
@@ -247,7 +249,10 @@ export class PaletteWidget {
 		container.append(style, backdrop)
 		this.rootEl = backdrop
 
-		this.inputEl.addEventListener("input", () => this.filterAndRender())
+		this.inputEl.addEventListener("input", (event) => {
+			this.typed = this.inputEl.value
+			this.filterAndRender(!(event as InputEvent).inputType?.startsWith("delete"))
+		})
 		this.inputEl.addEventListener("keydown", (e) => void this.onKeyDown(e))
 	}
 
@@ -270,12 +275,53 @@ export class PaletteWidget {
 	}
 
 	destroy(): void {
+		if (this.suggestTimer !== undefined) clearTimeout(this.suggestTimer)
 		this.rootEl.remove()
 	}
 
-	private filterAndRender(): void {
-		const raw = this.inputEl.value
-		const query = raw.trim()
+	private isOmni(): boolean {
+		return this.mode === "omni" || this.mode === "omni-newtab"
+	}
+
+	private async omniQuery(typed: string, suggest: boolean, complete: boolean): Promise<void> {
+		const seq = suggest ? this.omniSeq : ++this.omniSeq
+		const res = await this.deps.sendBg({ type: "palette.omni", query: typed, suggest })
+		if (seq !== this.omniSeq || this.typed !== typed || !this.isOmni()) return
+		const selectedId = suggest ? this.filtered[this.selectedIndex]?.id : undefined
+		this.filtered = res.items ?? []
+		const kept = selectedId ? this.filtered.findIndex((item) => item.id === selectedId) : -1
+		this.selectedIndex = kept === -1 ? 0 : kept
+		this.countEl.textContent = `${this.filtered.length}`
+		this.renderList()
+		const completion = res.complete
+		const caretAtEnd = this.inputEl.selectionStart === typed.length && this.inputEl.value === typed
+		if (!suggest && complete && caretAtEnd && completion && completion.length > typed.length && completion.toLowerCase().startsWith(typed.toLowerCase())) {
+			this.inputEl.value = typed + completion.slice(typed.length)
+			this.inputEl.setSelectionRange(typed.length, this.inputEl.value.length)
+		}
+	}
+
+	private acceptCompletion(): boolean {
+		const { selectionStart, selectionEnd, value } = this.inputEl
+		if (!this.isOmni() || selectionStart === null || selectionStart === selectionEnd || selectionEnd !== value.length) return false
+		this.inputEl.setSelectionRange(value.length, value.length)
+		this.typed = value
+		this.filterAndRender(false)
+		return true
+	}
+
+	private filterAndRender(complete = false): void {
+		const query = this.typed.trim()
+		if (this.isOmni() && query) {
+			void this.omniQuery(this.typed, false, complete)
+			if (this.suggestTimer !== undefined) clearTimeout(this.suggestTimer)
+			const typed = this.typed
+			this.suggestTimer = setTimeout(() => {
+				this.suggestTimer = undefined
+				if (this.typed === typed) void this.omniQuery(typed, true, false)
+			}, 120)
+			return
+		}
 
 		let results: PaletteItem[]
 		if (!query) {
@@ -295,30 +341,6 @@ export class PaletteWidget {
 			}
 			scored.sort((a, b) => b.score - a.score)
 			results = scored.slice(0, 60).map((s) => s.item)
-		}
-
-		// In omni modes, always offer direct URL/search resolution when typing.
-		if (query && (this.mode === "omni" || this.mode === "omni-newtab")) {
-			const resolved = resolveOmniInput(query)
-			const spaceIdx = query.indexOf(" ")
-			const engine = spaceIdx > 0 ? config.searchEngines[query.slice(0, spaceIdx)] : undefined
-			const directItem: PaletteItem = {
-				id: "__direct__",
-				kind: "search",
-				title: engine ? `${engine.name}: ${query.slice(spaceIdx + 1).trim()}` : `Go to / Search: ${query}`,
-				subtitle: resolved,
-				url: resolved,
-			}
-			// Put direct match first when it looks like a URL or explicit engine query, else at top if no strong match.
-			const looksExplicit =
-				Boolean(engine) ||
-				/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(query) ||
-				(!/\s/.test(query) && (query.includes(".") || query.startsWith("localhost")))
-			if (looksExplicit || results.length === 0) {
-				results.unshift(directItem)
-			} else {
-				results.push(directItem)
-			}
 		}
 
 		this.filtered = results
@@ -446,6 +468,13 @@ export class PaletteWidget {
 			event.preventDefault()
 			this.move(-1)
 			return
+		}
+
+		if ((event.key === "Tab" && !event.shiftKey) || event.key === "ArrowRight") {
+			if (this.acceptCompletion()) {
+				event.preventDefault()
+				return
+			}
 		}
 
 		if (event.key === "Tab") {

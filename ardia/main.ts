@@ -168,6 +168,14 @@ message.on((event) => {
 		void readSettings().then(respond)
 	} else if (event.topic === ARDIA_TOPICS.tabs) {
 		respond(listTabs())
+	} else if (event.topic === ARDIA_TOPICS.bookmarks) {
+		call("bookmarks.search", { limit: 1000 }).then(
+			(result) => {
+				const items = (result as { items?: Array<{ url?: string; title: string }> }).items ?? []
+				respond(items.filter((item) => item.url).map((item) => ({ url: item.url, title: item.title })))
+			},
+			() => respond([]),
+		)
 	} else if (event.topic === ARDIA_TOPICS.tab) {
 		const request = event.payload as ArdiaTabRequest
 		if (request.action === "heldStep") {

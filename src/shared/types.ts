@@ -120,6 +120,7 @@ export type BgRequest =
 	| { type: "google.switchAccount" }
 	| { type: "google.reportAccount"; accountKey: string | null }
 	| { type: "palette.query"; mode: PaletteMode }
+	| { type: "palette.omni"; query: string; suggest: boolean }
 	| { type: "command.run"; commandId: string }
 	| { type: "mode.toggleIgnore"; enabled?: boolean }
 	| { type: "mode.getIgnore" }
@@ -135,6 +136,7 @@ export interface BgResponse {
 	ok: boolean
 	toast?: string
 	items?: PaletteItem[]
+	complete?: string
 	ignored?: boolean
 	handled?: boolean
 	url?: string

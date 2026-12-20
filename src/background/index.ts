@@ -11,6 +11,7 @@ import {
 	startCrossFrameHints,
 	stopCrossFrameHints,
 } from "./hints-coordinator"
+import { omniSearch } from "./omnibox"
 import { queryPaletteItems } from "./palette-data"
 import { sharingLink } from "./sharing"
 import { resetActiveOrigin } from "./site-reset"
@@ -581,6 +582,7 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true }
 	},
 	"palette.query": async (req) => ({ ok: true, items: await queryPaletteItems(req.mode, getMru) }),
+	"palette.omni": async (req, tab) => ({ ok: true, ...(await omniSearch(req.query, req.suggest, tab?.url)) }),
 	"command.run": async (req, _tab, sender) => {
 		if (req.commandId.startsWith("google.open:")) {
 			const [, accountKey, appKey] = req.commandId.split(":")
