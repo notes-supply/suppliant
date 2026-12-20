@@ -1,6 +1,7 @@
 // Minimal, dependency-free MV3 Chrome API typings for Suppliant.
 declare namespace chrome {
 	namespace runtime {
+		const id: string | undefined
 		interface MessageSender {
 			tab?: tabs.Tab
 			frameId?: number

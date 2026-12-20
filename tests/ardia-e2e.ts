@@ -267,10 +267,34 @@ async function run(): Promise<void> {
 	await Bun.sleep(800)
 	assert((await tabByName("four")).active, "expected one Ctrl+J to move exactly one tab with two profiles loaded")
 
+	cli("call", "activate_tab", "--params", JSON.stringify({ tab: (await tabByName("two")).id }))
+	await waitFor("tab two to be active for the reinstall check", async () => (await tabByName("two")).active)
+	await page.call("Page.bringToFront")
+	const copiesBefore = contexts.filter((c) => c.auxData?.type === "isolated" && c.name === "Suppliant").length
+	writeFileSync(join(data, "config", "plugins", "suppliant", "extension", "reinstall.txt"), String(Date.now()))
+	await waitFor(
+		"Ardia to reinstall the extension and inject a new copy",
+		async () => contexts.filter((c) => c.auxData?.type === "isolated" && c.name === "Suppliant").length > copiesBefore || null,
+		30000,
+	)
+	await Bun.sleep(1500)
+	await page.evaluate("(document.body.insertAdjacentHTML('afterbegin', '<input id=reinstall-input>'), document.getElementById('reinstall-input').focus(), 0)")
+	await Bun.sleep(400)
+	type DomNode = { nodeName: string; attributes?: string[]; children?: DomNode[]; shadowRoots?: DomNode[] }
+	const badgeLabels: string[] = []
+	const walk = (node: DomNode) => {
+		const at = node.attributes?.indexOf("class") ?? -1
+		const cls = at >= 0 ? (node.attributes?.[at + 1] ?? "") : ""
+		if (/\bpill\b/.test(cls) && /\bvisible\b/.test(cls)) badgeLabels.push(cls)
+		for (const child of [...(node.shadowRoots ?? []), ...(node.children ?? [])]) walk(child)
+	}
+	walk((await page.call("DOM.getDocument", { depth: -1, pierce: true })).result.root as DomNode)
+	assert(badgeLabels.length === 1, `expected one mode badge after a reinstall, got ${badgeLabels.length}`)
+
 	page.ws.close()
 	worker.ws.close()
 	console.log(
-		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, held steps, omni search with Ardia tabs and bookmarks, no popup, t opens Ardia's new tab, one step per command across profiles, alternate never picks unviewed tabs",
+		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, held steps, omni search with Ardia tabs and bookmarks, no popup, t opens Ardia's new tab, one step per command across profiles, alternate never picks unviewed tabs, one copy after a reinstall",
 	)
 }
 
