@@ -4,6 +4,7 @@ import { compileUrlPattern, type UrlPattern } from "./shared/url-match"
 export interface SearchEngineConfig {
 	name: string
 	url: string // `%s` is replaced with the encoded query
+	suggest?: string
 }
 
 export type KeymapOverrides = Record<string, ActionId | null>
@@ -24,6 +25,7 @@ export interface SuppliantConfig {
 	smoothScroll: boolean
 	defaultSearchEngine: string
 	searchEngines: Record<string, SearchEngineConfig>
+	searchSuggestions: boolean
 	googleAccounts: GoogleAccountConfig[]
 	googleApps: GoogleAppConfig[]
 	/** Keys that toggle Ignore mode from any mode (note: Chrome reserves Shift+Esc for Task Manager). */
@@ -45,6 +47,7 @@ export interface SuppliantConfigOverride {
 	smoothScroll?: boolean
 	defaultSearchEngine?: string
 	searchEngines?: Record<string, SearchEngineConfig | null>
+	searchSuggestions?: boolean
 	googleAccounts?: GoogleAccountConfig[]
 	googleApps?: GoogleAppConfig[]
 	ignoreToggleKeys?: string[]
@@ -66,7 +69,7 @@ export const defaultConfig: SuppliantConfig = {
 
 	defaultSearchEngine: "g",
 	searchEngines: {
-		g: { name: "Google", url: "https://www.google.com/search?q=%s" },
+		g: { name: "Google", url: "https://www.google.com/search?q=%s", suggest: "https://www.google.com/complete/search?client=chrome&q=%s" },
 		gh: { name: "GitHub", url: "https://github.com/search?q=%s" },
 		cr: { name: "crates.io", url: "https://crates.io/search?q=%s" },
 		dr: { name: "docs.rs", url: "https://docs.rs/releases/search?query=%s" },
@@ -74,6 +77,7 @@ export const defaultConfig: SuppliantConfig = {
 		arch: { name: "Arch Wiki", url: "https://wiki.archlinux.org/index.php?search=%s" },
 		yt: { name: "YouTube", url: "https://www.youtube.com/results?search_query=%s" },
 	},
+	searchSuggestions: true,
 
 	googleAccounts: [],
 	googleApps: [
@@ -203,6 +207,7 @@ export function resolveConfig(override?: SuppliantConfigOverride): SuppliantConf
 		smoothScroll: override?.smoothScroll ?? defaultConfig.smoothScroll,
 		defaultSearchEngine: override?.defaultSearchEngine ?? defaultConfig.defaultSearchEngine,
 		searchEngines: mergeMap(defaultConfig.searchEngines, override?.searchEngines),
+		searchSuggestions: override?.searchSuggestions ?? defaultConfig.searchSuggestions,
 		googleAccounts,
 		googleApps,
 		ignoreToggleKeys: override?.ignoreToggleKeys ?? defaultConfig.ignoreToggleKeys,

@@ -626,6 +626,32 @@ async function run(): Promise<void> {
 	await Bun.sleep(300)
 	await call("Page.bringToFront")
 
+	await worker.evaluate(
+		"(async () => { for (let i = 0; i < 5; i++) await chrome.history.addUrl({ url: 'https://omni-test.example/docs' }); await chrome.history.addUrl({ url: 'https://omni-other.example/' }); return 0 })()",
+	)
+	const contexts: Array<{ id: number; name: string }> = []
+	const onContext = (e: MessageEvent) => {
+		const d = JSON.parse(String(e.data))
+		if (d.method === "Runtime.executionContextCreated") contexts.push(d.params.context)
+	}
+	ws.addEventListener("message", onContext)
+	await call("Runtime.disable")
+	await call("Runtime.enable")
+	await Bun.sleep(200)
+	ws.removeEventListener("message", onContext)
+	const suppliantContext = contexts.filter((c) => c.name === "Suppliant").at(-1)
+	assert(suppliantContext, "expected Suppliant's content script context")
+	const omni = await call("Runtime.evaluate", {
+		contextId: suppliantContext!.id,
+		awaitPromise: true,
+		returnByValue: true,
+		expression: "chrome.runtime.sendMessage({ type: 'palette.omni', query: 'omni-t', suggest: false })",
+	})
+	const omniResult = omni.result?.result?.value as { complete?: string; items?: Array<{ url?: string; kind: string }> }
+	assert(omniResult?.complete === "omni-test.example", `expected the omni palette to complete to the visited site, got ${JSON.stringify(omniResult)}`)
+	assert(omniResult.items?.[0]?.url === "https://omni-test.example/", `expected the completed site first, got ${JSON.stringify(omniResult.items)}`)
+	assert(omniResult.items?.[1]?.kind === "search", "expected the search row second")
+
 	// 2. Navigate to `chrome://downloads` and verify palette works there too!
 	await call("Page.navigate", { url: "chrome://downloads" })
 	await Bun.sleep(1000)
@@ -717,7 +743,7 @@ async function run(): Promise<void> {
 	ws.close()
 	worker.ws.close()
 	console.log(
-		"✓ E2E passed: runtime settings + live config, frames load without waking the background, 5j count scroll, on-demand cross-frame hints + Esc, iframe keys after focus, nested and navigated iframes, Alt+i ignore mode across reloads, <C-6> alternate tab, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
+		"✓ E2E passed: runtime settings + live config, frames load without waking the background, 5j count scroll, on-demand cross-frame hints + Esc, iframe keys after focus, nested and navigated iframes, Alt+i ignore mode across reloads, <C-6> alternate tab, held Ctrl+J across tabs, Ardia-style omni ranking, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
 	)
 }
 

@@ -15,6 +15,7 @@ export const ARDIA_TOPICS = {
 	tabs: "tabs",
 	tab: "tab",
 	palette: "palette",
+	bookmarks: "bookmarks",
 } as const
 
 export const ARDIA_COMMANDS = {

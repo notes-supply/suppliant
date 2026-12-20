@@ -197,6 +197,28 @@ async function run(): Promise<void> {
 	})
 	assert(scrolled === 222, `expected j to scroll 222px from config.json, got ${scrolled}`)
 
+	assert((await worker.evaluate<string | null>("chrome.runtime.getManifest().action?.default_popup ?? null")) === null, "expected no popup in the Ardia build")
+	assert(Array.isArray(await worker.evaluate<unknown>("globalThis.ardiaPluginBridge.request('bookmarks')")), "expected the plugin to serve Ardia's bookmarks")
+	const omni = await page.evaluate<{ items?: Array<{ kind: string; tabId?: unknown; url?: string }> }>(
+		"chrome.runtime.sendMessage({ type: 'palette.omni', query: 'three', suggest: false })",
+		isolated.id,
+	)
+	assert(
+		omni.items?.some((item) => item.kind === "tab" && typeof item.tabId === "string" && item.url === pageUrl("three")),
+		`expected omni search to offer Ardia's open tab, got ${JSON.stringify(omni.items)}`,
+	)
+
+	await worker.evaluate("globalThis.ardiaPluginBridge.request('tab', { action: 'step', delta: 1 })")
+	await waitFor("a step to tab three", async () => (await tabByName("three")).active)
+	await worker.evaluate("globalThis.ardiaPluginBridge.request('tab', { action: 'heldStep', delta: 1 })")
+	await waitFor("a held step right after a step to continue", async () => (await tabByName("one")).active)
+	await Bun.sleep(1200)
+	const stale = await worker.evaluate<{ ok: boolean }>("globalThis.ardiaPluginBridge.request('tab', { action: 'heldStep', delta: 1 })")
+	await Bun.sleep(300)
+	assert(!stale.ok && (await tabByName("one")).active, "expected a held step long after the last step to be refused")
+	await worker.evaluate(`globalThis.ardiaPluginBridge.request('tab', { action: 'activate', id: ${JSON.stringify((await tabByName("two")).id)} })`)
+	await waitFor("tab two to be active", async () => (await tabByName("two")).active)
+
 	const step = "globalThis.ardiaPluginBridge.request('tab', { action: 'step', delta: 1 })"
 	await worker.evaluate(`Promise.all([${step}, ${step}])`)
 	await waitFor("two concurrent steps to move two tabs", async () => (await tabByName("one")).active)
@@ -248,7 +270,7 @@ async function run(): Promise<void> {
 	page.ws.close()
 	worker.ws.close()
 	console.log(
-		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, t opens Ardia's new tab, one step per command across profiles, alternate never picks unviewed tabs",
+		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, held steps, omni search with Ardia tabs and bookmarks, no popup, t opens Ardia's new tab, one step per command across profiles, alternate never picks unviewed tabs",
 	)
 }
 
