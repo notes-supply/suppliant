@@ -179,6 +179,17 @@ export class KeySequenceMatcher<T> {
 		}, this.timeoutMs)
 	}
 
+	reachableActions(): T[] {
+		const actions: T[] = []
+		const stack = [this.current]
+		while (stack.length > 0) {
+			const node = stack.pop()!
+			if (node.action !== undefined) actions.push(node.action)
+			for (const child of node.children?.values() ?? []) stack.push(child)
+		}
+		return actions
+	}
+
 	private displayBuffer(): string[] {
 		return this.countDigits ? [this.countDigits, ...this.buffer] : [...this.buffer]
 	}

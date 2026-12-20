@@ -520,6 +520,7 @@ interface ActivePalette {
  */
 export class PaletteOverlay {
 	private active: ActivePalette | null = null
+	private prefetched: { mode: PaletteMode; at: number; response: Promise<BgResponse> } | null = null
 
 	constructor(
 		private readonly deps: {
@@ -527,6 +528,17 @@ export class PaletteOverlay {
 			onRequestExit: () => void
 		},
 	) {}
+
+	prefetch(mode: PaletteMode): void {
+		this.prefetched = { mode, at: Date.now(), response: this.deps.sendBg({ type: "palette.query", mode }) }
+	}
+
+	private sendBg = (req: BgRequest): Promise<BgResponse> => {
+		const prefetched = this.prefetched
+		this.prefetched = null
+		if (req.type === "palette.query" && prefetched?.mode === req.mode && Date.now() - prefetched.at < 2000) return prefetched.response
+		return this.deps.sendBg(req)
+	}
 
 	async open(mode: PaletteMode): Promise<void> {
 		this.clear()
@@ -539,7 +551,7 @@ export class PaletteOverlay {
 
 		;(document.documentElement || document.body).appendChild(host)
 		const widget = new PaletteWidget(shadow, {
-			sendBg: this.deps.sendBg,
+			sendBg: this.sendBg,
 			onClose: () => this.deps.onRequestExit(),
 		})
 
@@ -558,7 +570,6 @@ export class PaletteOverlay {
 
 		const leave = new AbortController()
 		document.addEventListener("visibilitychange", () => document.hidden && this.deps.onRequestExit(), { signal: leave.signal })
-		window.addEventListener("blur", () => this.deps.onRequestExit(), { signal: leave.signal })
 		this.active = { host, widget, port, previousFocus, leave }
 		await widget.setMode(mode)
 	}

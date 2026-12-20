@@ -71,4 +71,13 @@ describe("keymap", () => {
 		expect(matcher.feed("g")).toEqual({ status: "pending", buffer: ["g"] })
 		expect(matcher.feed("0")).toEqual({ status: "matched", action: "tab.first", count: 1 })
 	})
+
+	test("lists the actions still reachable from a pending prefix", () => {
+		const matcher = new KeySequenceMatcher({ "<leader><Space>": "palette.tabs", "<leader>d": "tab.close", gg: "scroll.top" }, "<Space>")
+		expect(matcher.feed("<Space>").status).toBe("pending")
+		expect(matcher.reachableActions().sort()).toEqual(["palette.tabs", "tab.close"])
+		matcher.reset()
+		expect(matcher.feed("g").status).toBe("pending")
+		expect(matcher.reachableActions()).toEqual(["scroll.top"])
+	})
 })

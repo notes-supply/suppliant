@@ -1,7 +1,7 @@
 import { call } from "ardia/browser"
 import { command } from "ardia/chrome"
 import { broadcast, disconnected, message, reload, reply, send } from "ardia/extensions"
-import { changed, readText, watch } from "ardia/fs"
+import { changed, paths, readText, watch } from "ardia/fs"
 import { activate, active, activeChanged, close, closed, list, open } from "ardia/tabs"
 import {
 	ARDIA_COMMANDS,
@@ -12,9 +12,11 @@ import {
 	type ArdiaTabResult,
 } from "../src/shared/ardia"
 
-const CONFIG_FILE = "~/.config/suppliant/config.json"
-const THEME_FILES = ["~/.config/suppliant/theme.json", "~/.local/state/omarchy/current/theme/suppliant-theme.json"]
-const WATCHED_FOLDERS = ["~/.config/suppliant", "~/.local/state/omarchy/current"]
+const ardiaConfig = paths().configDir
+const configHome = ardiaConfig?.endsWith("/ardia") ? ardiaConfig.slice(0, -"/ardia".length) : "~/.config"
+const CONFIG_FILE = `${configHome}/suppliant/config.json`
+const THEME_FILES = [`${configHome}/suppliant/theme.json`, "~/.local/state/omarchy/current/theme/suppliant-theme.json"]
+const WATCHED_FOLDERS = [`${configHome}/suppliant`, "~/.local/state/omarchy/current"]
 
 async function readJson(path: string): Promise<unknown> {
 	try {

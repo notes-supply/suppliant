@@ -16,6 +16,15 @@ async function refreshPackagedTheme(): Promise<void> {
 	} catch {}
 }
 
+let googleDecorator: AbortController | null = null
+
+function restartGoogleDecorator(signal: AbortSignal): void {
+	googleDecorator?.abort()
+	if (signal.aborted) return
+	googleDecorator = new AbortController()
+	initGoogleFaviconDecorator(googleDecorator.signal)
+}
+
 const runtime = startContent({
 	createPalette: (rt) => {
 		const overlay = new PaletteOverlay({ sendBg: rt.sendBg, onRequestExit: rt.leavePalette })
@@ -23,14 +32,17 @@ const runtime = startContent({
 			open: (mode) => void overlay.open(mode),
 			clear: () => overlay.clear(),
 			applyTheme: () => overlay.applyTheme(),
+			prefetch: (mode) => overlay.prefetch(mode),
 		}
 	},
 	onReady: (rt) => {
-		initGoogleFaviconDecorator(rt.signal)
+		restartGoogleDecorator(rt.signal)
 		void refreshPackagedTheme()
 	},
+	onSettingsChanged: () => restartGoogleDecorator(runtime.signal),
 })
 
+runtime.signal.addEventListener("abort", () => googleDecorator?.abort(), { once: true })
 window.addEventListener("focus", () => void refreshPackagedTheme(), { signal: runtime.signal })
 document.addEventListener(
 	"visibilitychange",
