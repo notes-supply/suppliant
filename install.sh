@@ -55,6 +55,7 @@ fi
 if [ "$target" = "ardia" ]; then
 	[ -f "$src/plugin.json" ] || { echo "install.sh: $src has no plugin.json" >&2; exit 1; }
 	dest="$config_home/ardia/plugins/suppliant"
+	mkdir -p "$config_home/suppliant"
 else
 	[ -f "$src/manifest.json" ] || { echo "install.sh: $src has no manifest.json" >&2; exit 1; }
 	dest="${XDG_DATA_HOME:-$HOME/.local/share}/suppliant/chromium"

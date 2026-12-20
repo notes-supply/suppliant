@@ -1,6 +1,6 @@
 import { compiledSiteRules, config, resolveSiteBehavior } from "../config"
 import { IGNORE_OVERRIDES_KEY, loadSettings, SETTINGS_KEYS, storeSettings, watchSettings } from "../settings"
-import { ARDIA_COMMANDS } from "../shared/ardia"
+import { ARDIA_COMMANDS, ARDIA_TOPICS } from "../shared/ardia"
 import { shareSite } from "../shared/share-sites"
 import type { BgRequest, BgResponse, TabPushMessage } from "../shared/types"
 import { ardiaTab, bridge, connectArdia } from "./ardia"
@@ -15,10 +15,12 @@ import { queryPaletteItems } from "./palette-data"
 import { sharingLink } from "./sharing"
 import { resetActiveOrigin } from "./site-reset"
 
+const MRU_STORAGE_KEY = "suppliant_mru_tabs"
 const settingsReady = loadSettings()
 watchSettings(() => {})
-void chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" }).catch(() => {})
 
+let mruCache: number[] | null = null
+let mruSaveTimer: ReturnType<typeof setTimeout> | undefined
 let ignoreOverrides: Record<string, boolean> | null = null
 let activePalettePort: chrome.runtime.Port | null = null
 
@@ -83,8 +85,11 @@ if (!bridge) void hydrateAllWindows().catch(() => {})
 chrome.runtime.onConnect.addListener((port) => {
 	if (port.name !== "suppliant-palette") return
 	activePalettePort = port
+	bridge?.send(ARDIA_TOPICS.palette, { open: true })
 	port.onDisconnect.addListener(() => {
-		if (activePalettePort === port) activePalettePort = null
+		if (activePalettePort !== port) return
+		activePalettePort = null
+		bridge?.send(ARDIA_TOPICS.palette, { open: false })
 	})
 })
 
@@ -103,8 +108,13 @@ async function reinjectExistingTabs(): Promise<void> {
 	}
 }
 
-async function injectFrames(tabId: number): Promise<void> {
-	await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["frame.js"] }).catch(() => {})
+async function injectFrames(tabId: number): Promise<boolean> {
+	try {
+		await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["frame.js"] })
+		return true
+	} catch {
+		return false
+	}
 }
 
 async function readPackaged(file: string): Promise<unknown> {
@@ -127,19 +137,20 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 
 chrome.runtime.onStartup.addListener(() => {
+	void chrome.storage.local.remove(IGNORE_OVERRIDES_KEY).catch(() => {})
 	void syncPackagedSettings()
 })
 
 async function getIgnoreOverrides(): Promise<Record<string, boolean>> {
 	if (ignoreOverrides) return ignoreOverrides
-	const stored = await chrome.storage.session.get<Record<string, Record<string, boolean>>>(IGNORE_OVERRIDES_KEY)
+	const stored = await chrome.storage.local.get<Record<string, Record<string, boolean>>>(IGNORE_OVERRIDES_KEY)
 	ignoreOverrides = stored[IGNORE_OVERRIDES_KEY] ?? {}
 	return ignoreOverrides
 }
 
 async function saveIgnoreOverrides(map: Record<string, boolean>): Promise<void> {
 	ignoreOverrides = map
-	await chrome.storage.session.set({ [IGNORE_OVERRIDES_KEY]: map })
+	await chrome.storage.local.set({ [IGNORE_OVERRIDES_KEY]: map })
 }
 
 async function isTabIgnored(tab: chrome.tabs.Tab): Promise<boolean> {
@@ -172,11 +183,33 @@ async function clearTabIgnore(tabId: number): Promise<void> {
 }
 
 async function getMru(): Promise<number[]> {
-	const tabs = await chrome.tabs.query({})
-	return tabs
-		.filter((tab) => tab.id !== undefined)
-		.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
-		.map((tab) => tab.id!)
+	if (mruCache) return mruCache
+	const stored = await chrome.storage.session.get<Record<string, number[]>>(MRU_STORAGE_KEY)
+	mruCache = stored[MRU_STORAGE_KEY] ?? []
+	return mruCache
+}
+
+function scheduleMruSave(): void {
+	if (mruSaveTimer !== undefined) clearTimeout(mruSaveTimer)
+	mruSaveTimer = setTimeout(() => {
+		mruSaveTimer = undefined
+		if (mruCache) void chrome.storage.session.set({ [MRU_STORAGE_KEY]: mruCache }).catch(() => {})
+	}, 250)
+}
+
+async function touchMru(tabId: number): Promise<void> {
+	const mru = (await getMru()).filter((id) => id !== tabId)
+	mru.unshift(tabId)
+	if (mru.length > 80) mru.length = 80
+	mruCache = mru
+	scheduleMruSave()
+}
+
+async function removeMru(tabId: number): Promise<void> {
+	if (bridge) return
+	const mru = (await getMru()).filter((id) => id !== tabId)
+	mruCache = mru
+	scheduleMruSave()
 }
 
 function trackTabOrder(): void {
@@ -229,6 +262,7 @@ function trackTabOrder(): void {
 		if (!(inFlightStepsByWindow.get(windowId) ?? 0)) {
 			activeTabByWindow.set(windowId, tabId)
 		}
+		void touchMru(tabId).catch(() => {})
 	})
 }
 
@@ -246,6 +280,7 @@ chrome.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => {
 		}
 	}
 	stopCrossFrameHints(tabId)
+	void removeMru(tabId).catch(() => {})
 	void forgetTabGoogleAccount(tabId).catch(() => {})
 	void clearTabIgnore(tabId).catch(() => {})
 })
@@ -323,9 +358,11 @@ connectArdia((command) => {
 
 chrome.commands.onCommand.addListener((command, tab) => {
 	if (command === "toggle-ignore") {
-		void resolveCurrentTab(tab).then((active) => {
-			if (active) return setTabIgnore(active)
-		})
+		void settingsReady
+			.then(() => resolveCurrentTab(tab))
+			.then((active) => {
+				if (active) return setTabIgnore(active)
+			})
 		return
 	}
 	if (command === "tab-next") handleStepCommand(1, tab)
@@ -400,7 +437,10 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true, toast: "No previous tab" }
 	},
 	"tab.open": async (req, tab) => {
-		if (bridge && req.newTab) return ardiaTab({ action: "open", url: req.url, background: req.active === false })
+		if (bridge && req.newTab) {
+			const url = req.url === chrome.runtime.getURL("newtab.html") ? "ardia://newtab" : req.url
+			return ardiaTab({ action: "open", url, background: req.active === false })
+		}
 		if (req.newTab) {
 			await chrome.tabs.create({
 				url: req.url,
@@ -424,7 +464,10 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true }
 	},
 	"tab.duplicate": async (_req, tab) => {
-		if (bridge) return { ...(await ardiaTab({ action: "duplicate" })), toast: "Duplicated tab" }
+		if (bridge) {
+			const res = await ardiaTab({ action: "duplicate" })
+			return res.ok ? { ...res, toast: "Duplicated tab" } : res
+		}
 		if (tab?.id !== undefined) await chrome.tabs.duplicate(tab.id)
 		return { ok: true, toast: "Duplicated tab" }
 	},
@@ -468,7 +511,7 @@ const HANDLERS: RequestHandlerMap = {
 		if (sender.tab?.id !== undefined) await recordTabGoogleAccount(sender.tab.id, req.accountKey)
 		return { ok: true }
 	},
-	"palette.query": async (req) => ({ ok: true, items: await queryPaletteItems(req.mode, await getMru()) }),
+	"palette.query": async (req) => ({ ok: true, items: await queryPaletteItems(req.mode, getMru) }),
 	"command.run": async (req, _tab, sender) => {
 		if (req.commandId.startsWith("google.open:")) {
 			const [, accountKey, appKey] = req.commandId.split(":")
@@ -485,14 +528,11 @@ const HANDLERS: RequestHandlerMap = {
 	"mode.getIgnore": async (_req, tab) => ({ ok: true, ignored: tab ? await isTabIgnored(tab) : false }),
 	"hints.start": async (req, tab) => {
 		if (tab?.id === undefined) return { ok: false }
-		if (!req.framesReady) await injectFrames(tab.id)
+		const injected = req.framesReady || (await injectFrames(tab.id))
 		startCrossFrameHints(tab.id, req.action)
-		return { ok: true }
+		return { ok: injected }
 	},
-	"frames.inject": async (_req, tab) => {
-		if (tab?.id !== undefined) await injectFrames(tab.id)
-		return { ok: true }
-	},
+	"frames.inject": async (_req, tab) => ({ ok: tab?.id !== undefined && (await injectFrames(tab.id)) }),
 	"hints.frameReady": (req, _tab, sender) => {
 		if (sender.tab?.id !== undefined && sender.frameId !== undefined) {
 			recordFrameHintCount(sender.tab.id, sender.frameId, req.sessionId, req.count)

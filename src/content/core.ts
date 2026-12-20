@@ -13,6 +13,7 @@ import { applyHudTheme, setModeBadge, showToast } from "./toast"
 export interface PaletteHost {
 	open(mode: PaletteMode): void
 	clear(): void
+	applyTheme(): void
 }
 
 export interface ContentRuntime {
@@ -167,22 +168,27 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		return false
 	}
 
-	let framesReady = false
-
-	function injectFrames(): void {
-		if (framesReady) return
-		framesReady = true
-		void sendBg({ type: "frames.inject" })
-	}
+	let framesReady = !isTop
+	const isFrameElement = (el: Element | null | undefined) => el?.tagName === "IFRAME" || el?.tagName === "FRAME"
 
 	if (isTop) {
 		window.addEventListener(
 			"blur",
 			() => {
-				const focused = document.activeElement?.tagName
-				if (focused === "IFRAME" || focused === "FRAME") injectFrames()
+				if (framesReady || modes.mode === "ignore" || !isFrameElement(getDeepActiveElement())) return
+				framesReady = true
+				void sendBg({ type: "frames.inject" }).then((res) => {
+					if (!res.ok) framesReady = false
+				})
 			},
 			{ signal },
+		)
+		document.addEventListener(
+			"load",
+			(event) => {
+				if (isFrameElement(event.target as Element)) framesReady = false
+			},
+			{ capture: true, signal },
 		)
 	}
 
@@ -192,8 +198,11 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			else showToast("No hintable elements", 1100)
 			return
 		}
-		void sendBg({ type: "hints.start", action, framesReady })
-		if (isTop) framesReady = true
+		const injecting = !framesReady
+		framesReady = true
+		void sendBg({ type: "hints.start", action, framesReady: !injecting }).then((res) => {
+			if (injecting && !res.ok) framesReady = false
+		})
 	}
 
 	const runtime: ContentRuntime = {
@@ -413,27 +422,37 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	}
 	win[CLEANUP_KEY] = teardown
 
-	async function syncIgnoreOverride(): Promise<void> {
-		try {
-			const stored = await chrome.storage.session.get<Record<string, Record<string, boolean>>>(IGNORE_OVERRIDES_KEY)
-			if (Object.keys(stored[IGNORE_OVERRIDES_KEY] ?? {}).length === 0) return
-		} catch {}
+	async function resolveIgnore(): Promise<void> {
+		if (isTop) {
+			try {
+				const stored = await chrome.storage.local.get<Record<string, Record<string, boolean>>>(IGNORE_OVERRIDES_KEY)
+				if (Object.keys(stored[IGNORE_OVERRIDES_KEY] ?? {}).length === 0) {
+					applyIgnoreMode(initialMode === "ignore")
+					return
+				}
+			} catch {}
+		}
 		const res = await sendBg({ type: "mode.getIgnore" })
 		if (res.ok && res.ignored !== undefined) applyIgnoreMode(res.ignored)
 	}
 
-	void loadSettings().then(() => {
-		if (signal.aborted) return
-		applyKeymaps()
-		applyHudTheme()
-		ready = true
-		if (isTop && initialMode === "ignore") applyIgnoreMode(true)
-		void syncIgnoreOverride()
-		options.onReady?.(runtime)
-	})
+	void loadSettings()
+		.then(() => {
+			if (signal.aborted) return
+			applyKeymaps()
+			applyHudTheme()
+			return resolveIgnore()
+		})
+		.then(() => {
+			if (signal.aborted) return
+			ready = true
+			options.onReady?.(runtime)
+		})
 	watchSettings(() => {
 		applyKeymaps()
 		applyHudTheme()
+		palette?.applyTheme()
+		void resolveIgnore()
 	}, signal)
 
 	initShareBridge(signal, sendBg, (url) => showToast(`Copied: ${url}`))

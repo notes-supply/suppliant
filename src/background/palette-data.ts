@@ -51,7 +51,7 @@ function flattenBookmarks(nodes: chrome.bookmarks.BookmarkTreeNode[], out: Palet
 	}
 }
 
-export async function queryPaletteItems(mode: PaletteMode, mruTabIds: number[]): Promise<PaletteItem[]> {
+export async function queryPaletteItems(mode: PaletteMode, getMru: () => Promise<number[]>): Promise<PaletteItem[]> {
 	if (mode === "commands") {
 		return getBuiltinCommands().map((cmd) => ({
 			id: `cmd:${cmd.id}`,
@@ -62,7 +62,7 @@ export async function queryPaletteItems(mode: PaletteMode, mruTabIds: number[]):
 		}))
 	}
 
-	const tabItems = bridge ? await ardiaTabItems() : await chromeTabItems(mruTabIds)
+	const tabItems = bridge ? await ardiaTabItems() : await chromeTabItems(await getMru())
 
 	tabItems.sort((a, b) => {
 		if (a.active !== b.active) return a.active ? 1 : -1

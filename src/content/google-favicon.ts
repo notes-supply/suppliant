@@ -125,7 +125,7 @@ async function syncGoogleAccountIndicator(): Promise<void> {
 
 export function initGoogleFaviconDecorator(signal: AbortSignal): void {
 	if (window !== window.top) return
-	if (!config.googleApps.some((app) => app.origin === location.origin)) return
+	if (config.googleAccounts.length === 0 || !config.googleApps.some((app) => app.origin === location.origin)) return
 
 	let timer: ReturnType<typeof setTimeout> | undefined
 	let titleObserver: MutationObserver | null = null

@@ -319,6 +319,7 @@ async function run(): Promise<void> {
 	await tapKey("i", "KeyI", 1)
 	await Bun.sleep(120)
 
+
 	const frameSpot = await evalExpr<{ x: number; y: number }>(
 		"(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
 	)
@@ -333,6 +334,54 @@ async function run(): Promise<void> {
 	await Bun.sleep(150)
 	const hintsAfterFrameEsc = await evalExpr<number>("document.querySelectorAll('[data-suppliant-overlay=hints]').length")
 	assert(hintsAfterFrameEsc === 0, `expected Esc inside the iframe to dismiss hints, got ${hintsAfterFrameEsc}`)
+
+	await evalExpr("document.querySelector('iframe').src = '/iframe?navigated'")
+	await Bun.sleep(400)
+	await evalExpr("(document.activeElement?.blur(), window.focus(), 0)")
+	await tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	const navigatedFrameHints = await evalExpr<number>(
+		"document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
+	)
+	assert(navigatedFrameHints === 1, `expected hints in an iframe that navigated after injection, got ${navigatedFrameHints}`)
+	await tapKey("Escape", "Escape")
+	await Bun.sleep(150)
+
+	const ignoredUrl = `${server.url.href}ignored`
+	const ignoredTarget = await call("Target.createTarget", { url: ignoredUrl })
+	await Bun.sleep(900)
+	const ignoredTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
+	const ignored = await cdp(ignoredTargets.find((t) => t.id === ignoredTarget.result.targetId)!.webSocketDebuggerUrl)
+	const setRule = (rule: unknown) => worker.evaluate(`chrome.storage.local.set({ suppliant_config_live: ${JSON.stringify(rule)} })`)
+	const scrollAfterJ = async () => {
+		const before = await ignored.evaluate<number>("window.scrollY")
+		await ignored.tapKey("j", "KeyJ")
+		await Bun.sleep(120)
+		return (await ignored.evaluate<number>("window.scrollY")) - before
+	}
+	await setRule({ extraSiteRules: [{ match: ignoredUrl, mode: "ignore" }] })
+	await Bun.sleep(250)
+	assert((await scrollAfterJ()) === 0, "expected a live ignore rule to apply to the open page")
+	const ignoredSpot = await ignored.evaluate<{ x: number; y: number }>(
+		"(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
+	)
+	await ignored.call("Input.dispatchMouseEvent", { type: "mousePressed", ...ignoredSpot, button: "left", clickCount: 1 })
+	await ignored.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...ignoredSpot, button: "left", clickCount: 1 })
+	await Bun.sleep(400)
+	await ignored.tapKey("f", "KeyF")
+	await Bun.sleep(250)
+	const ignoredFrameHints = await ignored.evaluate<number>(
+		"document.querySelectorAll('[data-suppliant-overlay=hints]').length + document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
+	)
+	assert(ignoredFrameHints === 0, `expected an ignore rule to keep Suppliant out of the page's iframes, got ${ignoredFrameHints} hint overlays`)
+	await ignored.evaluate("(document.activeElement?.blur(), window.focus(), 0)")
+	await setRule(null)
+	await Bun.sleep(250)
+	assert((await scrollAfterJ()) > 0, "expected removing the live ignore rule to restore keys")
+	ignored.ws.close()
+	await call("Target.closeTarget", { targetId: ignoredTarget.result.targetId })
+	await Bun.sleep(300)
+	await call("Page.bringToFront")
 
 	// Test palette (`<Space><Space>`) on HTTP page
 	await tapKey(" ", "Space")
@@ -350,12 +399,20 @@ async function run(): Promise<void> {
 	const secondTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
 	const second = await cdp(secondTargets.find((t) => t.id === created.result.targetId)!.webSocketDebuggerUrl)
 	assert((await activeTab()) !== firstTab, "expected the new tab to be active")
+	const secondTab = await activeTab()
 	await second.tapKey("6", "Digit6", 2)
 	await Bun.sleep(300)
 	assert((await activeTab()) === firstTab, `expected <C-6> to switch back to the previous tab (${firstTab})`)
+	const backgroundTab = await worker.evaluate<number>(`chrome.tabs.create({ url: ${JSON.stringify(server.url.href)}, active: false }).then((t) => t.id)`)
+	await Bun.sleep(600)
+	await tapKey("6", "Digit6", 2)
+	await Bun.sleep(300)
+	assert((await activeTab()) === secondTab, `expected <C-6> to skip the never-viewed background tab ${backgroundTab}`)
 	second.ws.close()
+	await worker.evaluate(`chrome.tabs.remove(${backgroundTab})`)
 	await call("Target.closeTarget", { targetId: created.result.targetId })
-	await Bun.sleep(200)
+	await Bun.sleep(300)
+	await call("Page.bringToFront")
 
 	// 2. Navigate to `chrome://downloads` and verify palette works there too!
 	await call("Page.navigate", { url: "chrome://downloads" })

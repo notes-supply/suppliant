@@ -196,6 +196,8 @@ if (process.argv.includes("--watch")) {
 	watch(join(root, "src"), { recursive: true }, schedule)
 	watch(join(root, "ardia"), { recursive: true }, schedule)
 	watch(join(root, "manifest.json"), schedule)
-	if (existsSync(userConfigDir)) watch(userConfigDir, schedule)
+	for (const dir of new Set([userConfigDir, ...userConfigFiles.map((file) => dirname(file))])) {
+		if (existsSync(dir)) watch(dir, schedule)
+	}
 	if (existsSync(dirname(omarchyThemeFile))) watch(dirname(omarchyThemeFile), schedule)
 }

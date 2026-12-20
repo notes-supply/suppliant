@@ -15,6 +15,8 @@ export let config: SuppliantConfig = resolveConfig()
 export let compiledSiteRules: CompiledSiteRule[] = compileSiteRules(config.siteRules)
 
 export function applyConfig(override?: SuppliantConfigOverride): void {
-	config = resolveConfig(override)
-	compiledSiteRules = compileSiteRules(config.siteRules)
+	const next = resolveConfig(override)
+	const rules = compileSiteRules(next.siteRules)
+	config = next
+	compiledSiteRules = rules
 }

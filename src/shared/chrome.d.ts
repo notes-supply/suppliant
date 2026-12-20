@@ -44,7 +44,6 @@ declare namespace chrome {
 			): void
 		}
 		function reload(): void
-		function getManifest(): { version: string; name: string }
 	}
 
 	namespace tabs {
@@ -63,7 +62,6 @@ declare namespace chrome {
 			title?: string
 			favIconUrl?: string
 			openerTabId?: number
-			lastAccessed?: number
 		}
 		function query(queryInfo: {
 			active?: boolean
@@ -212,9 +210,7 @@ declare namespace chrome {
 			newValue?: unknown
 		}
 		type ChangeListener = (changes: Record<string, StorageChange>, areaName: string) => void
-		const session: StorageArea & {
-			setAccessLevel(options: { accessLevel: "TRUSTED_CONTEXTS" | "TRUSTED_AND_UNTRUSTED_CONTEXTS" }): Promise<void>
-		}
+		const session: StorageArea
 		const local: StorageArea
 		const onChanged: {
 			addListener(cb: ChangeListener): void
