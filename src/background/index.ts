@@ -122,7 +122,18 @@ function currentLoadToken(): Promise<string> {
 	return loadToken
 }
 
-async function injectFrames(tabId: number): Promise<boolean> {
+const injecting = new Map<number, Promise<boolean>>()
+
+function injectFrames(tabId: number): Promise<boolean> {
+	const run = (injecting.get(tabId) ?? Promise.resolve(true)).then(() => injectFramesNow(tabId))
+	injecting.set(tabId, run)
+	void run.finally(() => {
+		if (injecting.get(tabId) === run) injecting.delete(tabId)
+	})
+	return run
+}
+
+async function injectFramesNow(tabId: number): Promise<boolean> {
 	try {
 		const token = await currentLoadToken()
 		const probes = await chrome.scripting.executeScript({
