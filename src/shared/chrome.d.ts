@@ -162,11 +162,13 @@ declare namespace chrome {
 			target: { tabId: number; allFrames?: boolean; frameIds?: number[] }
 			func: (...args: Args) => Result
 			args?: Args
+			injectImmediately?: boolean
 		}): Promise<Array<{ frameId: number; result?: Awaited<Result> }>>
 		function executeScript(injection: {
 			target: { tabId: number; allFrames?: boolean; frameIds?: number[] }
 			files: string[]
 			world?: "ISOLATED" | "MAIN"
+			injectImmediately?: boolean
 		}): Promise<Array<{ frameId: number; result?: unknown }>>
 	}
 

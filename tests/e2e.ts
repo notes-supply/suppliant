@@ -48,6 +48,23 @@ const server = Bun.serve({
 				headers: { "content-type": "text/html" },
 			})
 		}
+		if (url.pathname === "/slow") {
+			const body = new ReadableStream({
+				async start(controller) {
+					controller.enqueue(new TextEncoder().encode("<!doctype html><html><body><a href='#slow'>Slow</a>"))
+					await Bun.sleep(3000)
+					controller.enqueue(new TextEncoder().encode("</body></html>"))
+					controller.close()
+				},
+			})
+			return new Response(body, { headers: { "content-type": "text/html" } })
+		}
+		if (url.pathname === "/slowpage") {
+			return new Response(
+				`<!doctype html><html><body><a href="#top">Top</a><iframe src="/iframe" width="240" height="80"></iframe><iframe src="/slow" width="240" height="80"></iframe></body></html>`,
+				{ headers: { "content-type": "text/html" } },
+			)
+		}
 		if (url.pathname === "/share-embed") {
 			return new Response(`<!doctype html><html><body><iframe src="https://x.com/jack/status/20" width="240" height="80"></iframe></body></html>`, {
 				headers: { "content-type": "text/html" },
@@ -380,9 +397,15 @@ async function run(): Promise<void> {
 	const outerDoc = "document.getElementById('outer').contentDocument"
 	const innerDoc = `${outerDoc}.querySelector('iframe').contentDocument`
 	const overlays = (doc: string) => nested.evaluate<number>(`${doc}.querySelectorAll('[data-suppliant-overlay=hints]').length`)
+	const navigateInner = (to: string) => nested.evaluate(`${outerDoc}.querySelector('iframe').src = '${to}'`)
+	await nested.tapKey("f", "KeyF")
+	await navigateInner("/iframe?during-injection")
+	await Bun.sleep(500)
+	await nested.tapKey("Escape", "Escape")
+	await Bun.sleep(150)
 	await nested.tapKey("f", "KeyF")
 	await Bun.sleep(300)
-	assert((await overlays(innerDoc)) === 1, "expected hints to reach a nested iframe")
+	assert((await overlays(innerDoc)) === 1, "expected hints to reach a nested iframe that navigated while being injected")
 	await nested.tapKey("Escape", "Escape")
 	await Bun.sleep(150)
 	await nested.evaluate(`${outerDoc}.querySelector('iframe').src = '/iframe?inner-navigated'`)
@@ -408,8 +431,52 @@ async function run(): Promise<void> {
 	await Bun.sleep(200)
 	const leftover = (await overlays("document")) + (await overlays(outerDoc)) + (await overlays(innerDoc))
 	assert(leftover === 0, `expected Esc to dismiss every hint overlay, got ${leftover}`)
+
+	const clickAt = async (spot: { x: number; y: number }) => {
+		await nested.call("Input.dispatchMouseEvent", { type: "mousePressed", ...spot, button: "left", clickCount: 1 })
+		await nested.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...spot, button: "left", clickCount: 1 })
+	}
+	await clickAt(
+		await nested.evaluate<{ x: number; y: number }>(
+			"(() => { const r = document.getElementById('sibling').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
+		),
+	)
+	await Bun.sleep(300)
+	await navigateInner("/iframe?while-sibling-focused")
+	await Bun.sleep(500)
+	await clickAt(
+		await nested.evaluate<{ x: number; y: number }>(
+			`(() => { const o = document.getElementById('outer').getBoundingClientRect(); const i = ${outerDoc}.querySelector('iframe').getBoundingClientRect(); return { x: o.left + i.right - 12, y: o.top + i.bottom - 12 } })()`,
+		),
+	)
+	await Bun.sleep(400)
+	await nested.tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	assert((await overlays(innerDoc)) === 1, "expected f inside a nested iframe clicked straight into after it navigated to start hints")
+	await nested.tapKey("Escape", "Escape")
+	await Bun.sleep(150)
 	nested.ws.close()
 	await call("Target.closeTarget", { targetId: nestedTarget.result.targetId })
+	await Bun.sleep(300)
+	await call("Page.bringToFront")
+
+	const slowTarget = await call("Target.createTarget", { url: `${server.url.href}slowpage` })
+	await Bun.sleep(500)
+	const slowTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
+	const slow = await cdp(slowTargets.find((t) => t.id === slowTarget.result.targetId)!.webSocketDebuggerUrl)
+	const pressed = performance.now()
+	await slow.tapKey("f", "KeyF")
+	let hintDelay = -1
+	while (performance.now() - pressed < 2500) {
+		if ((await slow.evaluate<number>("document.querySelectorAll('[data-suppliant-overlay=hints]').length")) > 0) {
+			hintDelay = performance.now() - pressed
+			break
+		}
+		await Bun.sleep(25)
+	}
+	assert(hintDelay >= 0 && hintDelay < 1000, `expected hints within a second while an iframe is still loading, got ${Math.round(hintDelay)}ms`)
+	slow.ws.close()
+	await call("Target.closeTarget", { targetId: slowTarget.result.targetId })
 	await Bun.sleep(300)
 	await call("Page.bringToFront")
 

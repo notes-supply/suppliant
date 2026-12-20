@@ -129,16 +129,19 @@ async function injectFrames(tabId: number): Promise<boolean> {
 			target: { tabId, allFrames: true },
 			func: (current: string) => (window as unknown as Record<string, unknown>).__suppliantFrame === current,
 			args: [token],
+			injectImmediately: true,
 		})
 		const frameIds = probes.filter((probe) => probe.frameId !== 0 && !probe.result).map((probe) => probe.frameId)
 		if (frameIds.length === 0) return true
-		await chrome.scripting.executeScript({ target: { tabId, frameIds }, files: ["frame.js"] })
+		await chrome.scripting.executeScript({ target: { tabId, frameIds }, files: ["frame.js"], injectImmediately: true })
 		await chrome.scripting.executeScript({
 			target: { tabId, frameIds },
 			func: (current: string) => {
-				;(window as unknown as Record<string, unknown>).__suppliantFrame = current
+				const scope = window as unknown as Record<string, unknown>
+				if (typeof scope.__suppliant_cleanup__ === "function") scope.__suppliantFrame = current
 			},
 			args: [token],
+			injectImmediately: true,
 		})
 		return true
 	} catch {
