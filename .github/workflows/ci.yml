@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: mise run test
+      - run: mise run e2e
+        env:
+          SUPPLIANT_CHROME_URLS: "1"
+          SUPPLIANT_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+      - run: mise run release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suppliant
+          path: |
+            release/suppliant-ardia.zip
+            release/suppliant-chromium.zip

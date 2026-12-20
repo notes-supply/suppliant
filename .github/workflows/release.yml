@@ -1,0 +1,21 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: test "v$(jq -r .version manifest.json)" = "$GITHUB_REF_NAME"
+      - run: mise run test
+      - run: mise run release
+      - run: gh release create "$GITHUB_REF_NAME" release/suppliant-ardia.zip release/suppliant-chromium.zip release/install.sh --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

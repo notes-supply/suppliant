@@ -1,2 +1,4 @@
 dist/
+dist-ardia/
+release/
 node_modules/
