@@ -270,6 +270,9 @@ async function run(): Promise<void> {
 	cli("call", "activate_tab", "--params", JSON.stringify({ tab: (await tabByName("two")).id }))
 	await waitFor("tab two to be active for the reinstall check", async () => (await tabByName("two")).active)
 	await page.call("Page.bringToFront")
+	await page.evaluate(
+		"(() => { const old = document.createElement('div'); old.setAttribute('data-suppliant-hud', ''); old.attachShadow({ mode: 'open' }).innerHTML = '<div class=\"pill visible warn\">IGNORE (Alt+i)</div>'; document.documentElement.appendChild(old); return 0 })()",
+	)
 	const copiesBefore = contexts.filter((c) => c.auxData?.type === "isolated" && c.name === "Suppliant").length
 	writeFileSync(join(data, "config", "plugins", "suppliant", "extension", "reinstall.txt"), String(Date.now()))
 	await waitFor(
@@ -289,7 +292,7 @@ async function run(): Promise<void> {
 		for (const child of [...(node.shadowRoots ?? []), ...(node.children ?? [])]) walk(child)
 	}
 	walk((await page.call("DOM.getDocument", { depth: -1, pierce: true })).result.root as DomNode)
-	assert(badgeLabels.length === 1, `expected one mode badge after a reinstall, got ${badgeLabels.length}`)
+	assert(badgeLabels.length === 1, `expected one mode badge after a reinstall, including none left by an older build, got ${badgeLabels.length}`)
 
 	page.ws.close()
 	worker.ws.close()
