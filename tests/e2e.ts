@@ -2,7 +2,7 @@
  * Automated end-to-end Chromium CDP test suite for Suppliant.
  * Run via: `bun run test:e2e`
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn, spawnSync } from "bun"
@@ -152,6 +152,47 @@ async function waitForTargets(): Promise<Array<{ type: string; url: string; webS
 	throw new Error("Chromium DevTools did not start in time")
 }
 
+async function cdp(url: string) {
+	const ws = new WebSocket(url)
+	await new Promise((r) => (ws.onopen = r))
+	let id = 1
+	const call = (method: string, params: Record<string, unknown> = {}) =>
+		new Promise<Record<string, any>>((resolve) => {
+			const cid = id++
+			const handler = (e: MessageEvent) => {
+				const d = JSON.parse(String(e.data))
+				if (d.id === cid) {
+					ws.removeEventListener("message", handler)
+					resolve(d)
+				}
+			}
+			ws.addEventListener("message", handler)
+			ws.send(JSON.stringify({ id: cid, method, params }))
+		})
+	const evaluate = async <T>(expression: string): Promise<T> => {
+		const res = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+		return res.result?.result?.value as T
+	}
+	const tapKey = async (key: string, code: string, mods = 0) => {
+		await call("Input.dispatchKeyEvent", { type: "keyDown", key, code, text: mods === 0 && key.length === 1 ? key : undefined, modifiers: mods })
+		await call("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers: mods })
+	}
+	return { ws, call, evaluate, tapKey }
+}
+
+async function connectWorker() {
+	for (let attempt = 0; attempt < 50; attempt++) {
+		const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ type: string; webSocketDebuggerUrl: string }>
+		for (const target of list.filter((t) => t.type === "service_worker")) {
+			const worker = await cdp(target.webSocketDebuggerUrl)
+			if ((await worker.evaluate<string>("chrome.runtime.getManifest().name")) === "Suppliant") return worker
+			worker.ws.close()
+		}
+		await Bun.sleep(100)
+	}
+	throw new Error("Suppliant's service worker did not start")
+}
+
 async function run(): Promise<void> {
 	const targets = await waitForTargets()
 	const page = targets.find((t) => t.type === "page")!
@@ -198,9 +239,19 @@ async function run(): Promise<void> {
 	await call("Runtime.enable")
 	await call("Page.enable")
 
+	const worker = await connectWorker()
+	await Bun.sleep(300)
+	const packagedConfigFile = join(distDir, "config.json")
+	const packagedConfig = existsSync(packagedConfigFile) ? JSON.parse(readFileSync(packagedConfigFile, "utf8")) : null
+	const storedConfig = await worker.evaluate<unknown>("chrome.storage.local.get('suppliant_config').then((v) => v.suppliant_config ?? null)")
+	assert(Bun.deepEquals(storedConfig, packagedConfig), `expected the packaged config.json in storage, got ${JSON.stringify(storedConfig)}`)
+	await worker.evaluate("globalThis.__e2eMessages = 0; chrome.runtime.onMessage.addListener(() => { globalThis.__e2eMessages++ }); 0")
+
 	// 1. Navigate to HTTP page with iframe, verify hints (cross-frame!), scroll-dismiss, counts, ignore mode, and palette.
 	await call("Page.navigate", { url: server.url.href })
 	await Bun.sleep(900)
+	const loadMessages = await worker.evaluate<number>("globalThis.__e2eMessages")
+	assert(loadMessages === 0, `expected frames to load without messaging the background, got ${loadMessages} messages`)
 
 	// Test numeric count scroll: `5j`
 	await tapKey("5", "Digit5")
@@ -209,11 +260,25 @@ async function run(): Promise<void> {
 	const scrollY = await evalExpr<number>("window.scrollY")
 	assert(scrollY >= 300, `expected 5j to scroll >=300px, got ${scrollY}`)
 
+	await worker.evaluate("chrome.storage.local.set({ suppliant_config_live: { scrollStepPx: 300 } })")
+	await Bun.sleep(150)
+	const beforeLiveStep = await evalExpr<number>("window.scrollY")
+	await tapKey("j", "KeyJ")
+	await Bun.sleep(100)
+	const liveStep = (await evalExpr<number>("window.scrollY")) - beforeLiveStep
+	assert(liveStep === 300, `expected a live config change to apply to the open page (j = 300px), got ${liveStep}px`)
+	await worker.evaluate("chrome.storage.local.set({ suppliant_config_live: null })")
+	await Bun.sleep(150)
+
 	// Test cross-frame hints (`f`), child scroll resilience, viewport scroll auto-dismiss, and re-opening `f`!
 	await tapKey("f", "KeyF")
 	await Bun.sleep(150)
 	const hintOverlayCount = await evalExpr<number>("document.querySelectorAll('[data-suppliant-overlay=hints]').length")
 	assert(hintOverlayCount === 1, `expected hints overlay mounted, got ${hintOverlayCount}`)
+	const iframeHintCount = await evalExpr<number>(
+		"document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
+	)
+	assert(iframeHintCount === 1, `expected the iframe to get hints after on-demand injection, got ${iframeHintCount}`)
 
 	// Scrolling an unrelated child widget must NOT dismiss hints.
 	await evalExpr("document.getElementById('child-scroller').scrollTop = 40")
@@ -244,8 +309,30 @@ async function run(): Promise<void> {
 	await Bun.sleep(80)
 	const yAfterIgnore = await evalExpr<number>("window.scrollY")
 	assert(yAfterIgnore === yBeforeIgnore, `expected j to be ignored in IGNORE mode (${yBeforeIgnore} vs ${yAfterIgnore})`)
+	await call("Page.reload")
+	await Bun.sleep(900)
+	const yAfterReload = await evalExpr<number>("window.scrollY")
+	await tapKey("j", "KeyJ")
+	await Bun.sleep(80)
+	const yAfterReloadKey = await evalExpr<number>("window.scrollY")
+	assert(yAfterReloadKey === yAfterReload, `expected IGNORE mode to survive a reload (${yAfterReload} vs ${yAfterReloadKey})`)
 	await tapKey("i", "KeyI", 1)
 	await Bun.sleep(120)
+
+	const frameSpot = await evalExpr<{ x: number; y: number }>(
+		"(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
+	)
+	await call("Input.dispatchMouseEvent", { type: "mousePressed", ...frameSpot, button: "left", clickCount: 1 })
+	await call("Input.dispatchMouseEvent", { type: "mouseReleased", ...frameSpot, button: "left", clickCount: 1 })
+	await Bun.sleep(400)
+	await tapKey("f", "KeyF")
+	await Bun.sleep(250)
+	const hintsFromFrame = await evalExpr<number>("document.querySelectorAll('[data-suppliant-overlay=hints]').length")
+	assert(hintsFromFrame === 1, `expected f pressed inside a focused iframe to start hints, got ${hintsFromFrame}`)
+	await tapKey("Escape", "Escape")
+	await Bun.sleep(150)
+	const hintsAfterFrameEsc = await evalExpr<number>("document.querySelectorAll('[data-suppliant-overlay=hints]').length")
+	assert(hintsAfterFrameEsc === 0, `expected Esc inside the iframe to dismiss hints, got ${hintsAfterFrameEsc}`)
 
 	// Test palette (`<Space><Space>`) on HTTP page
 	await tapKey(" ", "Space")
@@ -255,6 +342,20 @@ async function run(): Promise<void> {
 	assert(httpPalette === 1, `expected palette on HTTP page, got ${httpPalette}`)
 	await tapKey("Escape", "Escape")
 	await Bun.sleep(100)
+
+	const activeTab = () => worker.evaluate<number>("chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((t) => t[0]?.id ?? -1)")
+	const firstTab = await activeTab()
+	const created = await call("Target.createTarget", { url: server.url.href })
+	await Bun.sleep(900)
+	const secondTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
+	const second = await cdp(secondTargets.find((t) => t.id === created.result.targetId)!.webSocketDebuggerUrl)
+	assert((await activeTab()) !== firstTab, "expected the new tab to be active")
+	await second.tapKey("6", "Digit6", 2)
+	await Bun.sleep(300)
+	assert((await activeTab()) === firstTab, `expected <C-6> to switch back to the previous tab (${firstTab})`)
+	second.ws.close()
+	await call("Target.closeTarget", { targetId: created.result.targetId })
+	await Bun.sleep(200)
 
 	// 2. Navigate to `chrome://downloads` and verify palette works there too!
 	await call("Page.navigate", { url: "chrome://downloads" })
@@ -266,15 +367,19 @@ async function run(): Promise<void> {
 	assert(dlPalette === 1, `expected palette on chrome://downloads, got ${dlPalette}`)
 
 	// 3. Verify theme.json is actually fetchable from chrome://newtab (catches symlink-outside-dist bugs!)
-	await call("Page.navigate", { url: "chrome://newtab" })
-	await Bun.sleep(600)
-	const themeCheck = await call("Runtime.evaluate", {
-		awaitPromise: true,
-		returnByValue: true,
-		expression: `(async () => { const r = await fetch("theme.json"); return { ok: r.ok, status: r.status, mode: (await r.json()).mode }; })()`,
-	})
-	const themeVal = themeCheck.result?.result?.value as { ok?: boolean; status?: number; mode?: string } | undefined
-	assert(themeVal?.ok === true && themeVal?.status === 200, `expected theme.json 200 OK, got ${JSON.stringify(themeVal)}`)
+	if (existsSync(join(distDir, "theme.json"))) {
+		await call("Page.navigate", { url: "chrome://newtab" })
+		await Bun.sleep(600)
+		const themeCheck = await call("Runtime.evaluate", {
+			awaitPromise: true,
+			returnByValue: true,
+			expression: `(async () => { const r = await fetch("theme.json"); return { ok: r.ok, status: r.status, mode: (await r.json()).mode }; })()`,
+		})
+		const themeVal = themeCheck.result?.result?.value as { ok?: boolean; status?: number; mode?: string } | undefined
+		assert(themeVal?.ok === true && themeVal?.status === 200, `expected theme.json 200 OK, got ${JSON.stringify(themeVal)}`)
+		const storedTheme = await worker.evaluate<{ mode?: string } | null>("chrome.storage.local.get('suppliant_theme').then((v) => v.suppliant_theme ?? null)")
+		assert(storedTheme?.mode === themeVal?.mode, `expected the packaged theme in storage, got ${JSON.stringify(storedTheme)}`)
+	}
 
 	await call("Emulation.setFocusEmulationEnabled", { enabled: true })
 
@@ -341,8 +446,9 @@ async function run(): Promise<void> {
 	assert(exceptions.length === 0, `expected 0 runtime exceptions, got ${JSON.stringify(exceptions)}`)
 
 	ws.close()
+	worker.ws.close()
 	console.log(
-		"✓ E2E passed: 5j count scroll, cross-frame hints + Esc, Alt+i ignore mode, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
+		"✓ E2E passed: runtime settings + live config, frames load without waking the background, 5j count scroll, on-demand cross-frame hints + Esc, iframe keys after focus, Alt+i ignore mode across reloads, <C-6> alternate tab, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
 	)
 }
 

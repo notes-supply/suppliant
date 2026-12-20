@@ -1,0 +1,26 @@
+{
+  "manifest": 3,
+  "id": "suppliant",
+  "name": "Suppliant",
+  "version": "0.0.0",
+  "description": "Vim-style keys, link hints, fuzzy palettes and sharing.sh links, using Ardia's own tabs.",
+  "main": "main.js",
+  "capabilities": {
+    "extensions": true,
+    "tabs": true,
+    "browser": true,
+    "shortcuts": true,
+    "fs": ["~/.config/suppliant", "~/.local/state/omarchy/current"]
+  },
+  "contributes": {
+    "extensions": [{ "name": "suppliant", "path": "extension" }],
+    "commands": [
+      { "id": "suppliant.tabNext", "title": "Suppliant: Next Tab" },
+      { "id": "suppliant.tabPrev", "title": "Suppliant: Previous Tab" }
+    ],
+    "shortcuts": [
+      { "command": "suppliant.tabNext", "keys": "ctrl+j" },
+      { "command": "suppliant.tabPrev", "keys": "ctrl+k" }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Suppliant",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lean, zero-overhead keyboard browser layer for Omarchy Chromium",
   "permissions": [
     "tabs",
@@ -25,7 +25,6 @@
       "matches": ["<all_urls>"],
       "js": ["content.js"],
       "run_at": "document_start",
-      "all_frames": true,
       "match_about_blank": true
     }
   ],

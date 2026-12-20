@@ -1,5 +1,7 @@
 export type UrlPattern = string | RegExp
 
+const REGEX_STRING = /^\/(.+)\/([dgimsuvy]*)$/
+
 /**
  * Match a URL against a glob pattern (`*` matches any chars) or RegExp.
  * Examples:
@@ -9,8 +11,14 @@ export type UrlPattern = string | RegExp
  */
 export function compileUrlPattern(pattern: UrlPattern): RegExp {
 	if (pattern instanceof RegExp) return pattern
+	const regex = REGEX_STRING.exec(pattern)
+	if (regex) return new RegExp(regex[1]!, regex[2])
 	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")
 	return new RegExp(`^${escaped}$`, "i")
+}
+
+export function regexToPattern(re: RegExp): string {
+	return `/${re.source}/${re.flags}`
 }
 
 export class UrlMatcher {

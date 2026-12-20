@@ -1,6 +1,7 @@
 import { config } from "../config"
 import { BUILTIN_COMMANDS, keysForAction } from "../shared/actions"
 import type { PaletteItem, PaletteMode } from "../shared/types"
+import { ardiaTabs, bridge } from "./ardia"
 import { getGoogleAccountForTab } from "./google"
 
 export interface CommandDescriptor {
@@ -61,39 +62,7 @@ export async function queryPaletteItems(mode: PaletteMode, mruTabIds: number[]):
 		}))
 	}
 
-	const mruRank = new Map<number, number>()
-	for (let i = 0; i < mruTabIds.length; i++) {
-		mruRank.set(mruTabIds[i]!, mruTabIds.length - i)
-	}
-
-	const tabs = await chrome.tabs.query({})
-	const tabItems: Array<{ item: PaletteItem; rank: number; active: boolean }> = await Promise.all(
-		tabs.map(async (tab) => {
-			const googleAcct = await getGoogleAccountForTab(tab, false)
-			const url = tab.url || tab.pendingUrl || ""
-			const rank = tab.id !== undefined ? (mruRank.get(tab.id) ?? 0) : 0
-			return {
-				active: tab.active,
-				rank,
-				item: {
-					id: `tab:${tab.id}`,
-					kind: "tab",
-					title: tab.title || url || "Untitled",
-					subtitle: url,
-					url,
-					tabId: tab.id,
-					windowId: tab.windowId,
-					active: tab.active,
-					pinned: tab.pinned,
-					audible: tab.audible,
-					googleAccount: googleAcct
-						? { key: googleAcct.key, label: googleAcct.label, colorKey: googleAcct.colorKey }
-						: undefined,
-					scoreBoost: 45 + Math.min(30, rank),
-				},
-			}
-		}),
-	)
+	const tabItems = bridge ? await ardiaTabItems() : await chromeTabItems(mruTabIds)
 
 	tabItems.sort((a, b) => {
 		if (a.active !== b.active) return a.active ? 1 : -1
@@ -140,4 +109,66 @@ export async function queryPaletteItems(mode: PaletteMode, mruTabIds: number[]):
 	}
 
 	return items
+}
+
+type RankedTab = { item: PaletteItem; rank: number; active: boolean }
+
+async function ardiaTabItems(): Promise<RankedTab[]> {
+	const tabs = await ardiaTabs()
+	const byRecent = [...tabs].sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+	return byRecent.map((tab, i) => {
+		const rank = byRecent.length - i
+		return {
+			active: tab.active,
+			rank,
+			item: {
+				id: `tab:${tab.id}`,
+				kind: "tab",
+				title: tab.title || tab.url || "Untitled",
+				subtitle: tab.url,
+				url: tab.url,
+				tabId: tab.id,
+				active: tab.active,
+				pinned: tab.pinned,
+				audible: tab.audible,
+				scoreBoost: 45 + Math.min(30, rank),
+			},
+		}
+	})
+}
+
+async function chromeTabItems(mruTabIds: number[]): Promise<RankedTab[]> {
+	const mruRank = new Map<number, number>()
+	for (let i = 0; i < mruTabIds.length; i++) {
+		mruRank.set(mruTabIds[i]!, mruTabIds.length - i)
+	}
+
+	const tabs = await chrome.tabs.query({})
+	return Promise.all(
+		tabs.map(async (tab) => {
+			const googleAcct = await getGoogleAccountForTab(tab, false)
+			const url = tab.url || tab.pendingUrl || ""
+			const rank = tab.id !== undefined ? (mruRank.get(tab.id) ?? 0) : 0
+			return {
+				active: tab.active,
+				rank,
+				item: {
+					id: `tab:${tab.id}`,
+					kind: "tab",
+					title: tab.title || url || "Untitled",
+					subtitle: url,
+					url,
+					tabId: tab.id,
+					windowId: tab.windowId,
+					active: tab.active,
+					pinned: tab.pinned,
+					audible: tab.audible,
+					googleAccount: googleAcct
+						? { key: googleAcct.key, label: googleAcct.label, colorKey: googleAcct.colorKey }
+						: undefined,
+					scoreBoost: 45 + Math.min(30, rank),
+				},
+			}
+		}),
+	)
 }
