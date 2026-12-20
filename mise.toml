@@ -26,6 +26,35 @@ run = "bun run tests/e2e.ts"
 description = "Run release build, unit tests, and Chromium E2E suite"
 depends = ["build", "test", "e2e"]
 
+[tasks.ardia]
+description = "Build the Ardia plugin (with your config and theme) into dist-ardia/suppliant/"
+run = "bun run build.ts --ardia"
+
+[tasks.install-ardia]
+description = "Build the Ardia plugin and copy it into Ardia's plugins folder"
+depends = ["ardia"]
+run = "sh install.sh --from dist-ardia/suppliant"
+
+[tasks.e2e-ardia]
+description = "Run the packaged Ardia plugin in a scratch Ardia on a hidden sway display"
+run = "bun run tests/ardia-e2e.ts"
+
+[tasks.bench]
+description = "Measure page JS heap, script time and background wake-ups (pass builds as name=dir)"
+run = "bun run tests/bench.ts"
+
+[tasks.release]
+description = "Package prebuilt Chromium and Ardia zips into release/"
+run = '''
+rm -rf release
+bun run build.ts --release
+bun run build.ts --ardia --release
+(cd release/chromium && zip -qr ../suppliant-chromium.zip .)
+(cd release/ardia && zip -qr ../suppliant-ardia.zip suppliant)
+cp install.sh release/install.sh
+ls -l release
+'''
+
 [tasks.update-sharing-links]
 description = "Vendor sharing.sh's link parser (Wasm) from https://sharing.sh/right-click.zip"
 run = '''
