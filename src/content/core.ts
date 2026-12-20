@@ -8,7 +8,7 @@ import { blurActiveElement, getDeepActiveElement, isEditableElement } from "./do
 import { HintController } from "./hints"
 import { ModeManager } from "./modes"
 import { initShareBridge } from "./share-bridge"
-import { applyHudTheme, setModeBadge, showToast } from "./toast"
+import { applyHudTheme, removeStaleHud, setModeBadge, showToast } from "./toast"
 
 export interface PaletteHost {
 	open(mode: PaletteMode): void
@@ -40,6 +40,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	const win = window as unknown as Record<string, (() => void) | undefined>
 	win[CLEANUP_KEY]?.()
 	document.dispatchEvent(new Event(TAKEOVER_EVENT))
+	if (window === window.top) removeStaleHud()
 
 	const ac = new AbortController()
 	const { signal } = ac
@@ -127,6 +128,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	}
 
 	function applyIgnoreMode(enabled: boolean): void {
+		if (signal.aborted) return
 		if (enabled) {
 			modes.enter("ignore")
 		} else if (modes.mode === "ignore") {

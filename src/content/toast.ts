@@ -6,6 +6,12 @@ let toastEl: HTMLDivElement | null = null
 let badgeEl: HTMLDivElement | null = null
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 
+export function removeStaleHud(): void {
+	for (const stale of document.querySelectorAll("[data-suppliant-hud]")) {
+		if (stale !== host) stale.remove()
+	}
+}
+
 function ensureMounted(): void {
 	if (host && host.isConnected) return
 	host = document.createElement("div")
