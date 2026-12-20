@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { shareSiteMatches } from "./src/shared/share-sites"
 import { regexToPattern } from "./src/shared/url-match"
 
@@ -25,6 +25,7 @@ const entrypoints = [
 	{ in: join(root, "src", "content", "index.ts"), out: "content.js", format: "iife" as const },
 	{ in: join(root, "src", "content", "frame.ts"), out: "frame.js", format: "iife" as const },
 	{ in: join(root, "src", "content", "share-buttons.ts"), out: "share-buttons.js", format: "iife" as const },
+	{ in: join(root, "src", "content", "share-frame.ts"), out: "share-frame.js", format: "iife" as const },
 	...(forArdia ? [] : [{ in: join(root, "src", "newtab", "newtab.ts"), out: "newtab.js", format: "esm" as const }]),
 	{ in: join(root, "src", "popup", "popup.ts"), out: "popup.js", format: "esm" as const },
 ]
@@ -117,7 +118,7 @@ async function writeManifest(userConfig: UserConfig | null): Promise<{ manifest:
 	manifest.content_scripts?.push(
 		{
 			matches: shareSiteMatches(),
-			js: ["frame.js"],
+			js: ["share-frame.js"],
 			run_at: "document_start",
 			all_frames: true,
 		},
@@ -196,8 +197,11 @@ if (process.argv.includes("--watch")) {
 	watch(join(root, "src"), { recursive: true }, schedule)
 	watch(join(root, "ardia"), { recursive: true }, schedule)
 	watch(join(root, "manifest.json"), schedule)
-	for (const dir of new Set([userConfigDir, ...userConfigFiles.map((file) => dirname(file))])) {
-		if (existsSync(dir)) watch(dir, schedule)
+	const watchedNames = new Set([...userConfigFiles, userThemeFile, omarchyThemeFile].map((file) => basename(file)))
+	for (const dir of new Set([userConfigDir, dirname(omarchyThemeFile), ...userConfigFiles.map((file) => dirname(file))])) {
+		if (!existsSync(dir)) continue
+		watch(dir, (_event, name) => {
+			if (name && watchedNames.has(String(name))) schedule()
+		})
 	}
-	if (existsSync(dirname(omarchyThemeFile))) watch(dirname(omarchyThemeFile), schedule)
 }

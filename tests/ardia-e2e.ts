@@ -205,7 +205,13 @@ async function run(): Promise<void> {
 	await waitFor("a background tab", async () => ours(await bridgeTabs()).length === 4)
 	await worker.evaluate("globalThis.ardiaPluginBridge.request('tab', { action: 'alternate' })")
 	await waitFor("alternate to skip the never-viewed background tab", async () => (await tabByName("three")).active)
-	cli("call", "close_tab", "--params", JSON.stringify({ tab: (await tabByName("four")).id }))
+	await worker.evaluate(`globalThis.ardiaPluginBridge.request('tab', { action: 'activate', id: ${JSON.stringify((await tabByName("two")).id)} })`)
+	await waitFor("tab two to be active", async () => (await tabByName("two")).active)
+	for (const name of ["one", "three"]) cli("call", "close_tab", "--params", JSON.stringify({ tab: (await tabByName(name)).id }))
+	await waitFor("only tab two and the background tab", async () => ours(await bridgeTabs()).length === 2)
+	const lonely = await worker.evaluate<{ ok: boolean }>("globalThis.ardiaPluginBridge.request('tab', { action: 'alternate' })")
+	await Bun.sleep(300)
+	assert(!lonely.ok && (await tabByName("two")).active, "expected alternate to refuse a never-viewed background tab")
 
 	const newTab = await page.evaluate<{ ok: boolean }>(
 		"chrome.runtime.sendMessage({ type: 'tab.open', url: chrome.runtime.getURL('newtab.html'), newTab: true, active: true })",
@@ -217,6 +223,8 @@ async function run(): Promise<void> {
 		return tabs.some((t) => t.active && !t.url.startsWith(pages.url.href)) ? tabs : null
 	})
 	assert(!afterNewTab.some((t) => t.url.includes("newtab.html")), `expected Ardia's own new tab page, got ${JSON.stringify(afterNewTab)}`)
+	for (const tab of afterNewTab.filter((t) => !t.url.startsWith(pages.url.href))) cli("call", "close_tab", "--params", JSON.stringify({ tab: tab.id }))
+	await waitFor("the new tab to close", async () => (await bridgeTabs()).every((t) => t.url.startsWith(pages.url.href)))
 
 	const second = JSON.parse(cli("call", "profiles.create", "--params", JSON.stringify({ name: "Second" }), "--json")) as { id?: string; profile?: { id?: string } }
 	const secondId = second.id ?? second.profile?.id
@@ -230,21 +238,17 @@ async function run(): Promise<void> {
 		}
 		return count
 	}
-	const profiles = await waitFor("Suppliant in a second profile", async () => ((await workerCount()) >= 2 ? true : null), 20000).catch(() => false)
-	if (profiles) {
-		await worker.evaluate(`globalThis.ardiaPluginBridge.request('tab', { action: 'activate', id: ${JSON.stringify((await tabByName("one")).id)} })`)
-		await waitFor("tab one to be active again", async () => (await tabByName("one")).active)
-		cli("run", "suppliant.tabNext")
-		await Bun.sleep(800)
-		assert((await tabByName("two")).active, "expected one Ctrl+J to move exactly one tab with two profiles loaded")
-	} else {
-		console.log("note: Ardia didn't load the second profile's extension, so the two-profile check didn't run")
-	}
+	await waitFor("Suppliant in a second profile", async () => ((await workerCount()) >= 2 ? true : null), 20000)
+	await worker.evaluate(`globalThis.ardiaPluginBridge.request('tab', { action: 'activate', id: ${JSON.stringify((await tabByName("two")).id)} })`)
+	await waitFor("tab two to be active again", async () => (await tabByName("two")).active)
+	cli("run", "suppliant.tabNext")
+	await Bun.sleep(800)
+	assert((await tabByName("four")).active, "expected one Ctrl+J to move exactly one tab with two profiles loaded")
 
 	page.ws.close()
 	worker.ws.close()
 	console.log(
-		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, t opens Ardia's new tab, one step per command across profiles",
+		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, t opens Ardia's new tab, one step per command across profiles, alternate never picks unviewed tabs",
 	)
 }
 

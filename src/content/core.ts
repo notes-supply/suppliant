@@ -1,4 +1,4 @@
-import { compiledSiteRules, config, resolveSiteBehavior } from "../config"
+import { applyConfig, compiledSiteRules, config, resolveSiteBehavior } from "../config"
 import { IGNORE_OVERRIDES_KEY, loadSettings, watchSettings } from "../settings"
 import { eventToKeyToken, KeySequenceMatcher } from "../shared/keymap"
 import type { ActionId, BgRequest, BgResponse, HintAction, PaletteMode, TabPushMessage } from "../shared/types"
@@ -28,6 +28,10 @@ export interface ContentOptions {
 }
 
 const CLEANUP_KEY = "__suppliant_cleanup__"
+
+function isFrameElement(el: Element | null | undefined): boolean {
+	return el?.tagName === "IFRAME" || el?.tagName === "FRAME"
+}
 
 export function startContent(options: ContentOptions = {}): ContentRuntime {
 	const win = window as unknown as Record<string, (() => void) | undefined>
@@ -80,6 +84,16 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	let insertMatcher = new KeySequenceMatcher<ActionId>({}, config.leader)
 
 	function applyKeymaps(): void {
+		try {
+			buildKeymaps()
+		} catch (err) {
+			console.warn("[suppliant] ignoring invalid keymaps", err)
+			applyConfig()
+			buildKeymaps()
+		}
+	}
+
+	function buildKeymaps(): void {
 		const siteBehavior = resolveSiteBehavior(config.normalKeymaps, compiledSiteRules, location.href)
 		initialMode = siteBehavior.initialMode
 		matcher = new KeySequenceMatcher<ActionId>(siteBehavior.normalKeymaps, config.leader, {
@@ -113,6 +127,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			modes.enter("ignore")
 		} else if (modes.mode === "ignore") {
 			exitTransientMode()
+			if (isFrameElement(getDeepActiveElement())) requestFrames()
 		}
 	}
 
@@ -168,29 +183,34 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		return false
 	}
 
-	let framesReady = !isTop
-	const isFrameElement = (el: Element | null | undefined) => el?.tagName === "IFRAME" || el?.tagName === "FRAME"
+	let framesReady = false
+
+	function requestFrames(): void {
+		if (modes.mode === "ignore") return
+		framesReady = true
+		void sendBg({ type: "frames.inject" }).then((res) => {
+			if (!res.ok) framesReady = false
+		})
+	}
 
 	if (isTop) {
 		window.addEventListener(
 			"blur",
 			() => {
-				if (framesReady || modes.mode === "ignore" || !isFrameElement(getDeepActiveElement())) return
-				framesReady = true
-				void sendBg({ type: "frames.inject" }).then((res) => {
-					if (!res.ok) framesReady = false
-				})
+				if (!framesReady && isFrameElement(getDeepActiveElement())) requestFrames()
 			},
 			{ signal },
 		)
-		document.addEventListener(
-			"load",
-			(event) => {
-				if (isFrameElement(event.target as Element)) framesReady = false
-			},
-			{ capture: true, signal },
-		)
 	}
+	document.addEventListener(
+		"load",
+		(event) => {
+			if (!isFrameElement(event.target as Element)) return
+			framesReady = false
+			if (isFrameElement(getDeepActiveElement())) requestFrames()
+		},
+		{ capture: true, signal },
+	)
 
 	function triggerHints(action: HintAction): void {
 		if (isTop && !hasVisibleIframe()) {
@@ -198,7 +218,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			else showToast("No hintable elements", 1100)
 			return
 		}
-		const injecting = !framesReady
+		const injecting = !framesReady || !isTop
 		framesReady = true
 		void sendBg({ type: "hints.start", action, framesReady: !injecting }).then((res) => {
 			if (injecting && !res.ok) framesReady = false
@@ -256,7 +276,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	window.addEventListener(
 		"keydown",
 		(event: KeyboardEvent) => {
-			if (!event.isTrusted || !ready) return
+			if (!event.isTrusted) return
 			if (modes.mode === "palette") return
 
 			if (modes.mode === "hint") {
@@ -266,6 +286,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 				}
 				exitTransientMode()
 			}
+			if (!ready) return
 
 			const token = eventToKeyToken(event)
 			if (!token) return
@@ -443,7 +464,8 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			applyHudTheme()
 			return resolveIgnore()
 		})
-		.then(() => {
+		.catch((err) => console.warn("[suppliant] content start failed", err))
+		.finally(() => {
 			if (signal.aborted) return
 			ready = true
 			options.onReady?.(runtime)
@@ -455,6 +477,6 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		void resolveIgnore()
 	}, signal)
 
-	initShareBridge(signal, sendBg, (url) => showToast(`Copied: ${url}`))
+	if (isTop) initShareBridge(signal, sendBg, (url) => showToast(`Copied: ${url}`))
 	return runtime
 }

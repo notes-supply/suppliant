@@ -100,7 +100,7 @@ async function measure(build: { name: string; dir: string | null }, port: number
 		"--no-first-run",
 		"--disable-gpu",
 		"--site-per-process",
-		...(build.dir ? [`--load-extension=${build.dir}`] : []),
+		...(build.dir ? [`--load-extension=${build.dir}`, `--disable-extensions-except=${build.dir}`] : ["--disable-extensions"]),
 		"about:blank",
 	]
 	const proc = spawn(args, { stdout: "ignore", stderr: "ignore" })
