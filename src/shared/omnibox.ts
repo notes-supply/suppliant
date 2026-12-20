@@ -33,10 +33,9 @@ export function displayUrl(url: string): string {
 }
 
 export function pageKey(url: string): string {
-	return url
-		.replace(/#[^/]*$/, "")
-		.replace(/\/$/, "")
-		.toLowerCase()
+	const page = url.replace(/#[^/]*$/, "").replace(/\/$/, "")
+	const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(page)?.[0] ?? ""
+	return origin.toLowerCase() + page.slice(origin.length)
 }
 
 function startsAtSegment(text: string, word: string): boolean {

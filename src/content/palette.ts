@@ -189,6 +189,7 @@ export class PaletteWidget {
 	private filtered: PaletteItem[] = []
 	private selectedIndex = 0
 	private typed = ""
+	private appliedTyped: string | null = null
 	private omniSeq = 0
 	private suggestTimer: ReturnType<typeof setTimeout> | undefined
 	private inputEl!: HTMLInputElement
@@ -263,6 +264,7 @@ export class PaletteWidget {
 		this.inputEl.placeholder = meta.placeholder
 		this.footerLeftEl.textContent = mode === "tabs" ? "C-d close tab" : "Suppliant"
 		this.selectedIndex = 0
+		this.appliedTyped = null
 
 		const res = await this.deps.sendBg({ type: "palette.query", mode })
 		this.allItems = res.items ?? []
@@ -289,6 +291,7 @@ export class PaletteWidget {
 		if (seq !== this.omniSeq || this.typed !== typed || !this.isOmni()) return
 		const selectedId = suggest ? this.filtered[this.selectedIndex]?.id : undefined
 		this.filtered = res.items ?? []
+		this.appliedTyped = typed
 		const kept = selectedId ? this.filtered.findIndex((item) => item.id === selectedId) : -1
 		this.selectedIndex = kept === -1 ? 0 : kept
 		this.countEl.textContent = `${this.filtered.length}`
@@ -499,6 +502,7 @@ export class PaletteWidget {
 
 		if (event.key === "Enter") {
 			event.preventDefault()
+			if (this.isOmni() && this.typed.trim() && this.appliedTyped !== this.typed) await this.omniQuery(this.typed, false, false)
 			const item = this.filtered[this.selectedIndex]
 			if (item) {
 				await this.activate(item, event.shiftKey)

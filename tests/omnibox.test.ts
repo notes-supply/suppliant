@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type OmniOptions, type OmniPage, rankOmni, scoreWord, scoreWords } from "../src/shared/omnibox"
+import { type OmniOptions, type OmniPage, pageKey, rankOmni, scoreWord, scoreWords } from "../src/shared/omnibox"
 
 const now = Date.UTC(2026, 11, 20)
 const day = 86_400_000
@@ -22,6 +22,12 @@ describe("omnibox ranking", () => {
 		expect(scoreWord("x", "github.com", "code")).toBe(0)
 		expect(scoreWords("rust book", "doc.rust-lang.org/book", "the rust programming language book")).toBe(30)
 		expect(scoreWords("rust python", "doc.rust-lang.org", "rust")).toBe(0)
+	})
+
+	test("keys pages case-insensitively only in the scheme and host", () => {
+		expect(pageKey("HTTPS://Example.COM/a/")).toBe(pageKey("https://example.com/a#top"))
+		expect(pageKey("https://example.com/Foo")).not.toBe(pageKey("https://example.com/foo"))
+		expect(pageKey("https://example.com/?q=A")).not.toBe(pageKey("https://example.com/?q=a"))
 	})
 
 	test("completes inline to the most visited matching site and puts it first", () => {

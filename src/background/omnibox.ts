@@ -66,6 +66,10 @@ async function loadLibrary(): Promise<Map<string, OmniPage>> {
 	return pages
 }
 
+export function forgetOpenTabs(): void {
+	openTabs = null
+}
+
 async function loadTabs(): Promise<TabLink[]> {
 	if (openTabs && Date.now() - openTabs.at < TABS_TTL_MS) return openTabs.tabs
 	const tabs: TabLink[] = bridge

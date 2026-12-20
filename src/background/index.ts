@@ -11,7 +11,7 @@ import {
 	startCrossFrameHints,
 	stopCrossFrameHints,
 } from "./hints-coordinator"
-import { omniSearch } from "./omnibox"
+import { forgetOpenTabs, omniSearch } from "./omnibox"
 import { queryPaletteItems } from "./palette-data"
 import { sharingLink } from "./sharing"
 import { resetActiveOrigin } from "./site-reset"
@@ -457,10 +457,14 @@ const COMMAND_TO_REQUEST: Record<string, BgRequest> = {
 
 const HANDLERS: RequestHandlerMap = {
 	"tab.close": async (req, tab) => {
-		if (bridge && typeof req.tabId !== "number") return ardiaTab({ action: "close", id: req.tabId })
-		const id = typeof req.tabId === "number" ? req.tabId : tab?.id
-		if (id !== undefined) await chrome.tabs.remove(id)
-		return { ok: true }
+		try {
+			if (bridge && typeof req.tabId !== "number") return await ardiaTab({ action: "close", id: req.tabId })
+			const id = typeof req.tabId === "number" ? req.tabId : tab?.id
+			if (id !== undefined) await chrome.tabs.remove(id)
+			return { ok: true }
+		} finally {
+			forgetOpenTabs()
+		}
 	},
 	"tab.restore": async () => {
 		await chrome.sessions.restore()
@@ -581,7 +585,10 @@ const HANDLERS: RequestHandlerMap = {
 		if (sender.tab?.id !== undefined) await recordTabGoogleAccount(sender.tab.id, req.accountKey)
 		return { ok: true }
 	},
-	"palette.query": async (req) => ({ ok: true, items: await queryPaletteItems(req.mode, getMru) }),
+	"palette.query": async (req) => {
+		if (req.mode === "omni" || req.mode === "omni-newtab") forgetOpenTabs()
+		return { ok: true, items: await queryPaletteItems(req.mode, getMru) }
+	},
 	"palette.omni": async (req, tab) => ({ ok: true, ...(await omniSearch(req.query, req.suggest, tab?.url)) }),
 	"command.run": async (req, _tab, sender) => {
 		if (req.commandId.startsWith("google.open:")) {
