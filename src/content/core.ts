@@ -262,6 +262,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	}
 
 	const pressedHere = new Set<string>()
+	const heldOrphans = new Set<string>()
 
 	window.addEventListener(
 		"keydown",
@@ -269,11 +270,15 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			if (!event.isTrusted) return
 			if (!event.repeat) pressedHere.add(event.code)
 			if (modes.mode === "palette") return
-			if (event.repeat && !pressedHere.has(event.code) && !event.altKey && !event.metaKey && !event.shiftKey) {
+			if (event.repeat && modes.mode !== "ignore" && !pressedHere.has(event.code) && !event.altKey && !event.metaKey && !event.shiftKey) {
 				const delta = event.code === "KeyJ" ? 1 : event.code === "KeyK" ? -1 : 0
 				if (delta !== 0) {
+					const code = event.code
 					consumeKeyEvent(event)
-					void sendBg({ type: "tab.heldStep", delta })
+					heldOrphans.add(code)
+					void sendBg({ type: "tab.heldStep", delta }).then((res) => {
+						if (!res.ok && heldOrphans.has(code)) pressedHere.add(code)
+					})
 					return
 				}
 			}
@@ -361,6 +366,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		(event: KeyboardEvent) => {
 			if (!event.isTrusted) return
 			pressedHere.delete(event.code)
+			heldOrphans.delete(event.code)
 			if (event.code && suppressedKeys.delete(event.code)) {
 				event.preventDefault()
 				event.stopImmediatePropagation()
@@ -378,6 +384,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			}
 			suppressedKeys.clear()
 			pressedHere.clear()
+			heldOrphans.clear()
 		},
 		{ signal },
 	)

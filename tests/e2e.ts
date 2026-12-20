@@ -511,6 +511,11 @@ async function run(): Promise<void> {
 	await setRule({ extraSiteRules: [{ match: ignoredUrl, mode: "ignore" }] })
 	await Bun.sleep(250)
 	assert((await scrollAfterJ()) === 0, "expected a live ignore rule to apply to the open page")
+	await ignored.evaluate("(window.__jDowns = 0, document.addEventListener('keydown', (e) => { if (e.code === 'KeyJ') window.__jDowns++ }), 0)")
+	await ignored.call("Input.dispatchKeyEvent", { type: "keyDown", key: "j", code: "KeyJ", text: "j", autoRepeat: true })
+	await ignored.call("Input.dispatchKeyEvent", { type: "keyUp", key: "j", code: "KeyJ" })
+	await Bun.sleep(150)
+	assert((await ignored.evaluate<number>("window.__jDowns")) === 1, "expected an ignored page to get held j repeats")
 	const ignoredSpot = await ignored.evaluate<{ x: number; y: number }>(
 		"(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
 	)
@@ -621,6 +626,13 @@ async function run(): Promise<void> {
 	await Bun.sleep(300)
 	assert((await activeTab()) === tabA, "expected a stray repeat long after the last step not to switch tabs")
 	assert((await evalExpr<number>("window.scrollY")) === staleScroll, "expected the stray repeat not to scroll")
+	await call("Input.dispatchKeyEvent", { type: "keyDown", key: "j", code: "KeyJ", text: "j", autoRepeat: true })
+	await Bun.sleep(300)
+	await call("Input.dispatchKeyEvent", { type: "keyDown", key: "j", code: "KeyJ", text: "j", autoRepeat: true })
+	await call("Input.dispatchKeyEvent", { type: "keyUp", key: "j", code: "KeyJ" })
+	await Bun.sleep(200)
+	assert((await evalExpr<number>("window.scrollY")) > staleScroll, "expected held j to scroll again once the background refused a stale step")
+	await evalExpr("window.scrollTo(0, 0)")
 	held.ws.close()
 	await call("Target.closeTarget", { targetId: heldTarget.result.targetId })
 	await Bun.sleep(300)
@@ -651,6 +663,45 @@ async function run(): Promise<void> {
 	assert(omniResult?.complete === "omni-test.example", `expected the omni palette to complete to the visited site, got ${JSON.stringify(omniResult)}`)
 	assert(omniResult.items?.[0]?.url === "https://omni-test.example/", `expected the completed site first, got ${JSON.stringify(omniResult.items)}`)
 	assert(omniResult.items?.[1]?.kind === "search", "expected the search row second")
+	const omniIn = async <T>(expression: string) =>
+		(await call("Runtime.evaluate", { contextId: suppliantContext!.id, awaitPromise: true, returnByValue: true, expression })).result?.result?.value as T
+	await call("Target.createTarget", { url: `${server.url.href}?omni-close`, background: true })
+	await Bun.sleep(600)
+	type OmniItems = { items?: Array<{ kind: string; tabId?: number }> }
+	const openTabsFor = async () =>
+		((await omniIn<OmniItems>("chrome.runtime.sendMessage({ type: 'palette.omni', query: 'omni-close', suggest: false })")).items ?? []).filter(
+			(item) => item.kind === "tab",
+		)
+	await omniIn("chrome.runtime.sendMessage({ type: 'palette.query', mode: 'omni' })")
+	const closableTab = (await openTabsFor())[0]
+	assert(closableTab?.tabId !== undefined, "expected omni search to list the open tab")
+	await omniIn(`chrome.runtime.sendMessage({ type: 'tab.close', tabId: ${closableTab!.tabId} })`)
+	assert((await openTabsFor()).every((item) => item.tabId !== closableTab!.tabId), "expected a closed tab to drop out of omni search right away")
+
+	const enterTarget = await call("Target.createTarget", { url: `${server.url.href}?omni-enter` })
+	await Bun.sleep(900)
+	const enterTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
+	const enterPage = await cdp(enterTargets.find((t) => t.id === enterTarget.result.targetId)!.webSocketDebuggerUrl)
+	await worker.evaluate(
+		`chrome.storage.local.set({ suppliant_config_live: { defaultSearchEngine: "loc", searchSuggestions: false, searchEngines: { loc: { name: "Local", url: ${JSON.stringify(`${server.url.href}search?q=%s`)} } } } })`,
+	)
+	await Bun.sleep(300)
+	await enterPage.tapKey("o", "KeyO")
+	await Bun.sleep(500)
+	await enterPage.call("Input.insertText", { text: "zzqq unmatched" })
+	await enterPage.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+	await enterPage.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+	await Bun.sleep(900)
+	const enteredUrl = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; url: string }>).find(
+		(t) => t.id === enterTarget.result.targetId,
+	)?.url
+	assert(enteredUrl === `${server.url.href}search?q=zzqq%20unmatched`, `expected Enter right after typing to search for what was typed, got ${enteredUrl}`)
+	await worker.evaluate("chrome.storage.local.set({ suppliant_config_live: null })")
+	enterPage.ws.close()
+	await call("Target.closeTarget", { targetId: enterTarget.result.targetId })
+	await Bun.sleep(300)
+	await call("Page.bringToFront")
+	await Bun.sleep(200)
 
 	// 2. Navigate to `chrome://downloads` and verify palette works there too!
 	await call("Page.navigate", { url: "chrome://downloads" })
