@@ -37,6 +37,17 @@ const server = Bun.serve({
 	port: 0,
 	fetch(req) {
 		const url = new URL(req.url)
+		if (url.pathname === "/nested") {
+			return new Response(
+				`<!doctype html><html><body><a href="#top">Top</a><iframe id="outer" src="/outer" width="320" height="200"></iframe><iframe id="sibling" src="/iframe" width="240" height="80"></iframe></body></html>`,
+				{ headers: { "content-type": "text/html" } },
+			)
+		}
+		if (url.pathname === "/outer") {
+			return new Response(`<!doctype html><html><body style="height:180px"><a href="#outer">Outer</a><iframe src="/iframe" width="200" height="80"></iframe></body></html>`, {
+				headers: { "content-type": "text/html" },
+			})
+		}
 		if (url.pathname === "/share-embed") {
 			return new Response(`<!doctype html><html><body><iframe src="https://x.com/jack/status/20" width="240" height="80"></iframe></body></html>`, {
 				headers: { "content-type": "text/html" },
@@ -362,6 +373,46 @@ async function run(): Promise<void> {
 	await Bun.sleep(150)
 	await evalExpr("(document.activeElement?.blur(), window.focus(), 0)")
 
+	const nestedTarget = await call("Target.createTarget", { url: `${server.url.href}nested` })
+	await Bun.sleep(900)
+	const nestedTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
+	const nested = await cdp(nestedTargets.find((t) => t.id === nestedTarget.result.targetId)!.webSocketDebuggerUrl)
+	const outerDoc = "document.getElementById('outer').contentDocument"
+	const innerDoc = `${outerDoc}.querySelector('iframe').contentDocument`
+	const overlays = (doc: string) => nested.evaluate<number>(`${doc}.querySelectorAll('[data-suppliant-overlay=hints]').length`)
+	await nested.tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	assert((await overlays(innerDoc)) === 1, "expected hints to reach a nested iframe")
+	await nested.tapKey("Escape", "Escape")
+	await Bun.sleep(150)
+	await nested.evaluate(`${outerDoc}.querySelector('iframe').src = '/iframe?inner-navigated'`)
+	await Bun.sleep(500)
+	await nested.tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	assert((await overlays(innerDoc)) === 1, "expected hints to reach a nested iframe that navigated")
+	await nested.tapKey("Escape", "Escape")
+	await Bun.sleep(150)
+	const outerSpot = await nested.evaluate<{ x: number; y: number }>(
+		"(() => { const r = document.getElementById('outer').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
+	)
+	await nested.call("Input.dispatchMouseEvent", { type: "mousePressed", ...outerSpot, button: "left", clickCount: 1 })
+	await nested.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...outerSpot, button: "left", clickCount: 1 })
+	await Bun.sleep(400)
+	await nested.tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	assert((await overlays(outerDoc)) === 1, "expected f inside the outer iframe to start hints")
+	await nested.evaluate("document.getElementById('sibling').src = '/iframe?sibling-navigated'")
+	await Bun.sleep(500)
+	assert((await overlays(outerDoc)) === 1, "expected a sibling iframe loading to leave the focused frame's hints alone")
+	await nested.tapKey("Escape", "Escape")
+	await Bun.sleep(200)
+	const leftover = (await overlays("document")) + (await overlays(outerDoc)) + (await overlays(innerDoc))
+	assert(leftover === 0, `expected Esc to dismiss every hint overlay, got ${leftover}`)
+	nested.ws.close()
+	await call("Target.closeTarget", { targetId: nestedTarget.result.targetId })
+	await Bun.sleep(300)
+	await call("Page.bringToFront")
+
 	const ignoredUrl = `${server.url.href}ignored`
 	const ignoredTarget = await call("Target.createTarget", { url: ignoredUrl })
 	await Bun.sleep(900)
@@ -548,7 +599,7 @@ async function run(): Promise<void> {
 	ws.close()
 	worker.ws.close()
 	console.log(
-		"✓ E2E passed: runtime settings + live config, frames load without waking the background, 5j count scroll, on-demand cross-frame hints + Esc, iframe keys after focus, Alt+i ignore mode across reloads, <C-6> alternate tab, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
+		"✓ E2E passed: runtime settings + live config, frames load without waking the background, 5j count scroll, on-demand cross-frame hints + Esc, iframe keys after focus, nested and navigated iframes, Alt+i ignore mode across reloads, <C-6> alternate tab, palette on HTTP & chrome://downloads, sharing.sh yy + share buttons (0 exceptions)",
 	)
 }
 

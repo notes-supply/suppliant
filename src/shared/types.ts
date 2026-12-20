@@ -122,7 +122,7 @@ export type BgRequest =
 	| { type: "command.run"; commandId: string }
 	| { type: "mode.toggleIgnore"; enabled?: boolean }
 	| { type: "mode.getIgnore" }
-	| { type: "hints.start"; action: HintAction; framesReady: boolean }
+	| { type: "hints.start"; action: HintAction }
 	| { type: "frames.inject" }
 	| { type: "hints.frameReady"; sessionId: number; count: number }
 	| { type: "hints.key"; sessionId: number; key: string }
