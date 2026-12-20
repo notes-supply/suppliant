@@ -686,6 +686,51 @@ async function run(): Promise<void> {
 		`chrome.storage.local.set({ suppliant_config_live: { defaultSearchEngine: "loc", searchSuggestions: false, searchEngines: { loc: { name: "Local", url: ${JSON.stringify(`${server.url.href}search?q=%s`)} } } } })`,
 	)
 	await Bun.sleep(300)
+	const pathBase = `${server.url.host}/omni-path`
+	await worker.evaluate(
+		`(async () => { for (let i = 0; i < 3; i++) await chrome.history.addUrl({ url: ${JSON.stringify(`${server.url.href}omni-path/foobar`)} }); return 0 })()`,
+	)
+	await enterPage.tapKey("o", "KeyO")
+	await Bun.sleep(500)
+	await enterPage.call("Input.insertText", { text: `${pathBase}/foo` })
+	await Bun.sleep(500)
+	type DomNode = { nodeId: number; backendNodeId: number; nodeName: string; children?: DomNode[]; shadowRoots?: DomNode[] }
+	const findShadowInput = (node: DomNode, inShadow: boolean): DomNode | undefined => {
+		if (inShadow && node.nodeName === "INPUT") return node
+		for (const child of node.shadowRoots ?? []) {
+			const found = findShadowInput(child, true)
+			if (found) return found
+		}
+		for (const child of node.children ?? []) {
+			const found = findShadowInput(child, inShadow)
+			if (found) return found
+		}
+		return undefined
+	}
+	const domRoot = (await enterPage.call("DOM.getDocument", { depth: -1, pierce: true })).result.root as DomNode
+	const paletteInput = findShadowInput(domRoot, false)
+	const inputObject = (await enterPage.call("DOM.resolveNode", { backendNodeId: paletteInput?.backendNodeId })).result?.object?.objectId
+	const ghost = (
+		await enterPage.call("Runtime.callFunctionOn", {
+			objectId: inputObject,
+			functionDeclaration: "function () { return this.value.slice(this.selectionStart, this.selectionEnd) }",
+			returnByValue: true,
+		})
+	).result?.result?.value
+	assert(ghost === "bar", `expected inline completion ghost text, got ${JSON.stringify(ghost)}`)
+	await enterPage.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 })
+	await enterPage.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 })
+	await Bun.sleep(400)
+	await enterPage.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+	await enterPage.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+	await Bun.sleep(900)
+	const typedUrl = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; url: string }>).find(
+		(t) => t.id === enterTarget.result.targetId,
+	)?.url
+	assert(typedUrl === `${server.url.href}omni-path/foo`, `expected Enter after rejecting the completion to open the typed address, got ${typedUrl}`)
+	await enterPage.call("Page.navigate", { url: `${server.url.href}?omni-enter` })
+	await Bun.sleep(900)
+
 	await enterPage.tapKey("o", "KeyO")
 	await Bun.sleep(500)
 	await enterPage.call("Input.insertText", { text: "zzqq unmatched" })

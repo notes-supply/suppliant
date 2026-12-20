@@ -190,6 +190,7 @@ export class PaletteWidget {
 	private selectedIndex = 0
 	private typed = ""
 	private appliedTyped: string | null = null
+	private allowCompletion = true
 	private omniSeq = 0
 	private suggestTimer: ReturnType<typeof setTimeout> | undefined
 	private inputEl!: HTMLInputElement
@@ -252,7 +253,8 @@ export class PaletteWidget {
 
 		this.inputEl.addEventListener("input", (event) => {
 			this.typed = this.inputEl.value
-			this.filterAndRender(!(event as InputEvent).inputType?.startsWith("delete"))
+			this.allowCompletion = !(event as InputEvent).inputType?.startsWith("delete")
+			this.filterAndRender(this.allowCompletion)
 		})
 		this.inputEl.addEventListener("keydown", (e) => void this.onKeyDown(e))
 	}
@@ -265,6 +267,7 @@ export class PaletteWidget {
 		this.footerLeftEl.textContent = mode === "tabs" ? "C-d close tab" : "Suppliant"
 		this.selectedIndex = 0
 		this.appliedTyped = null
+		this.allowCompletion = true
 
 		const res = await this.deps.sendBg({ type: "palette.query", mode })
 		this.allItems = res.items ?? []
@@ -287,7 +290,7 @@ export class PaletteWidget {
 
 	private async omniQuery(typed: string, suggest: boolean, complete: boolean): Promise<void> {
 		const seq = suggest ? this.omniSeq : ++this.omniSeq
-		const res = await this.deps.sendBg({ type: "palette.omni", query: typed, suggest })
+		const res = await this.deps.sendBg({ type: "palette.omni", query: typed, suggest, complete: this.allowCompletion })
 		if (seq !== this.omniSeq || this.typed !== typed || !this.isOmni()) return
 		const selectedId = suggest ? this.filtered[this.selectedIndex]?.id : undefined
 		this.filtered = res.items ?? []
