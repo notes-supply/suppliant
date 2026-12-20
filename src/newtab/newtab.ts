@@ -1,15 +1,11 @@
 import { config } from "../config"
 import "../content/index"
-import { getCachedTheme, loadOmarchyTheme, themeToCssVars } from "../shared/theme"
+import { loadSettings, watchSettings } from "../settings"
+import { getCachedTheme, themeToCssVars } from "../shared/theme"
 import type { BgRequest } from "../shared/types"
 
 function applyRootTheme(): void {
 	document.documentElement.style.cssText = themeToCssVars(getCachedTheme())
-}
-
-async function syncTheme(): Promise<void> {
-	await loadOmarchyTheme()
-	applyRootTheme()
 }
 
 function renderAccounts(): void {
@@ -58,7 +54,10 @@ function renderAccounts(): void {
 	}
 }
 
-void syncTheme().then(renderAccounts)
-window.addEventListener("focus", () => {
-	void syncTheme().then(renderAccounts)
-})
+function render(): void {
+	applyRootTheme()
+	renderAccounts()
+}
+
+void loadSettings().then(render)
+watchSettings(render)

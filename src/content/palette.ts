@@ -1,6 +1,6 @@
 import { config } from "../config"
 import { fuzzyScore } from "../shared/fuzzy"
-import { getCachedTheme, loadOmarchyTheme, themeToCssVars } from "../shared/theme"
+import { getCachedTheme, themeToCssVars } from "../shared/theme"
 import type { BgRequest, BgResponse, PaletteItem, PaletteMode } from "../shared/types"
 import { resolveOmniInput } from "../shared/url"
 
@@ -530,7 +530,6 @@ export class PaletteOverlay {
 	async open(mode: PaletteMode): Promise<void> {
 		this.clear()
 		const previousFocus = document.activeElement
-		await loadOmarchyTheme()
 
 		const host = document.createElement("div")
 		host.setAttribute("data-suppliant-overlay", "palette")

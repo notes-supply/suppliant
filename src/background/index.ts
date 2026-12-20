@@ -1,6 +1,9 @@
 import { compiledSiteRules, config, resolveSiteBehavior } from "../config"
+import { IGNORE_OVERRIDES_KEY, loadSettings, SETTINGS_KEYS, storeSettings, watchSettings } from "../settings"
+import { ARDIA_COMMANDS } from "../shared/ardia"
 import { shareSite } from "../shared/share-sites"
 import type { BgRequest, BgResponse, TabPushMessage } from "../shared/types"
+import { ardiaTab, bridge, connectArdia } from "./ardia"
 import { forgetTabGoogleAccount, openOrCycleGoogleApp, recordTabGoogleAccount, switchCurrentTabGoogleAccount } from "./google"
 import {
 	handleCrossFrameHintKey,
@@ -12,11 +15,10 @@ import { queryPaletteItems } from "./palette-data"
 import { sharingLink } from "./sharing"
 import { resetActiveOrigin } from "./site-reset"
 
-const MRU_STORAGE_KEY = "suppliant_mru_tabs"
-const IGNORE_STORAGE_KEY = "suppliant_ignore_overrides"
+const settingsReady = loadSettings()
+watchSettings(() => {})
+void chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" }).catch(() => {})
 
-let mruCache: number[] | null = null
-let mruSaveTimer: ReturnType<typeof setTimeout> | undefined
 let ignoreOverrides: Record<string, boolean> | null = null
 let activePalettePort: chrome.runtime.Port | null = null
 
@@ -76,7 +78,7 @@ function hydrateAllWindows(): Promise<void> {
 	return initialHydration
 }
 
-void hydrateAllWindows().catch(() => {})
+if (!bridge) void hydrateAllWindows().catch(() => {})
 
 chrome.runtime.onConnect.addListener((port) => {
 	if (port.name !== "suppliant-palette") return
@@ -91,10 +93,9 @@ async function reinjectExistingTabs(): Promise<void> {
 	for (const tab of tabs) {
 		if (tab.id === undefined || tab.discarded || !tab.url) continue
 		if (!/^(https?:|file:|chrome:)/.test(tab.url)) continue
-		void chrome.scripting
-			.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
-			.catch(() => {})
+		void chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ["content.js"] }).catch(() => {})
 		if (URL.canParse(tab.url) && shareSite(new URL(tab.url).hostname)) {
+			void injectFrames(tab.id)
 			void chrome.scripting
 				.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["share-buttons.js"], world: "MAIN" })
 				.catch(() => {})
@@ -102,21 +103,43 @@ async function reinjectExistingTabs(): Promise<void> {
 	}
 }
 
+async function injectFrames(tabId: number): Promise<void> {
+	await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["frame.js"] }).catch(() => {})
+}
+
+async function readPackaged(file: string): Promise<unknown> {
+	try {
+		const res = await fetch(chrome.runtime.getURL(file))
+		return res.ok ? await res.json() : null
+	} catch {
+		return null
+	}
+}
+
+async function syncPackagedSettings(): Promise<void> {
+	const [packagedConfig, packagedTheme] = await Promise.all([readPackaged("config.json"), readPackaged("theme.json")])
+	await storeSettings({ [SETTINGS_KEYS.config]: packagedConfig, [SETTINGS_KEYS.theme]: packagedTheme })
+}
+
 chrome.runtime.onInstalled.addListener(() => {
-	void hydrateAllWindows().catch(() => {})
-	void reinjectExistingTabs()
+	if (!bridge) void hydrateAllWindows().catch(() => {})
+	void syncPackagedSettings().finally(() => reinjectExistingTabs())
+})
+
+chrome.runtime.onStartup.addListener(() => {
+	void syncPackagedSettings()
 })
 
 async function getIgnoreOverrides(): Promise<Record<string, boolean>> {
 	if (ignoreOverrides) return ignoreOverrides
-	const stored = await chrome.storage.session.get<Record<string, Record<string, boolean>>>(IGNORE_STORAGE_KEY)
-	ignoreOverrides = stored[IGNORE_STORAGE_KEY] ?? {}
+	const stored = await chrome.storage.session.get<Record<string, Record<string, boolean>>>(IGNORE_OVERRIDES_KEY)
+	ignoreOverrides = stored[IGNORE_OVERRIDES_KEY] ?? {}
 	return ignoreOverrides
 }
 
 async function saveIgnoreOverrides(map: Record<string, boolean>): Promise<void> {
 	ignoreOverrides = map
-	await chrome.storage.session.set({ [IGNORE_STORAGE_KEY]: map })
+	await chrome.storage.session.set({ [IGNORE_OVERRIDES_KEY]: map })
 }
 
 async function isTabIgnored(tab: chrome.tabs.Tab): Promise<boolean> {
@@ -149,85 +172,67 @@ async function clearTabIgnore(tabId: number): Promise<void> {
 }
 
 async function getMru(): Promise<number[]> {
-	if (mruCache) return mruCache
-	const stored = await chrome.storage.session.get<Record<string, number[]>>(MRU_STORAGE_KEY)
-	mruCache = stored[MRU_STORAGE_KEY] ?? []
-	return mruCache
+	const tabs = await chrome.tabs.query({})
+	return tabs
+		.filter((tab) => tab.id !== undefined)
+		.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
+		.map((tab) => tab.id!)
 }
 
-function scheduleMruSave(): void {
-	if (mruSaveTimer !== undefined) clearTimeout(mruSaveTimer)
-	mruSaveTimer = setTimeout(() => {
-		mruSaveTimer = undefined
-		if (mruCache) void chrome.storage.session.set({ [MRU_STORAGE_KEY]: mruCache }).catch(() => {})
-	}, 250)
+function trackTabOrder(): void {
+	// Keep windowTabs cache in lockstep with Chrome's tab strip.
+	chrome.tabs.onCreated.addListener((tab) => {
+		if (tab.id === undefined) return
+		const list = windowTabs.get(tab.windowId)
+		if (!list) {
+			void hydrateWindowTabs(tab.windowId).catch(() => {})
+			return
+		}
+		const existing = list.indexOf(tab.id)
+		if (existing !== -1) list.splice(existing, 1)
+		list.splice(Math.min(tab.index, list.length), 0, tab.id)
+		if (tab.active) activeTabByWindow.set(tab.windowId, tab.id)
+	})
+
+	chrome.tabs.onMoved.addListener((tabId, { windowId, toIndex }) => {
+		const list = windowTabs.get(windowId)
+		if (!list) {
+			void hydrateWindowTabs(windowId).catch(() => {})
+			return
+		}
+		const from = list.indexOf(tabId)
+		if (from !== -1) list.splice(from, 1)
+		list.splice(Math.min(toIndex, list.length), 0, tabId)
+	})
+
+	chrome.tabs.onAttached.addListener((tabId, { newWindowId, newPosition }) => {
+		const list = windowTabs.get(newWindowId)
+		if (!list) {
+			void hydrateWindowTabs(newWindowId).catch(() => {})
+			return
+		}
+		const existing = list.indexOf(tabId)
+		if (existing !== -1) list.splice(existing, 1)
+		list.splice(Math.min(newPosition, list.length), 0, tabId)
+	})
+
+	chrome.tabs.onDetached.addListener((tabId, { oldWindowId }) => {
+		const list = windowTabs.get(oldWindowId)
+		if (!list) return
+		const idx = list.indexOf(tabId)
+		if (idx !== -1) list.splice(idx, 1)
+	})
+
+	chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+		lastFocusedWindowId = windowId
+		// Don't let stale in-flight onActivated events roll back rapid optimistic Ctrl+j/k stepping.
+		if (!(inFlightStepsByWindow.get(windowId) ?? 0)) {
+			activeTabByWindow.set(windowId, tabId)
+		}
+	})
 }
 
-async function touchMru(tabId: number): Promise<void> {
-	const mru = (await getMru()).filter((id) => id !== tabId)
-	mru.unshift(tabId)
-	if (mru.length > 80) mru.length = 80
-	mruCache = mru
-	scheduleMruSave()
-}
-
-async function removeMru(tabId: number): Promise<void> {
-	const mru = (await getMru()).filter((id) => id !== tabId)
-	mruCache = mru
-	scheduleMruSave()
-}
-
-// Keep windowTabs cache in lockstep with Chrome's tab strip.
-chrome.tabs.onCreated.addListener((tab) => {
-	if (tab.id === undefined) return
-	const list = windowTabs.get(tab.windowId)
-	if (!list) {
-		void hydrateWindowTabs(tab.windowId).catch(() => {})
-		return
-	}
-	const existing = list.indexOf(tab.id)
-	if (existing !== -1) list.splice(existing, 1)
-	list.splice(Math.min(tab.index, list.length), 0, tab.id)
-	if (tab.active) activeTabByWindow.set(tab.windowId, tab.id)
-})
-
-chrome.tabs.onMoved.addListener((tabId, { windowId, toIndex }) => {
-	const list = windowTabs.get(windowId)
-	if (!list) {
-		void hydrateWindowTabs(windowId).catch(() => {})
-		return
-	}
-	const from = list.indexOf(tabId)
-	if (from !== -1) list.splice(from, 1)
-	list.splice(Math.min(toIndex, list.length), 0, tabId)
-})
-
-chrome.tabs.onAttached.addListener((tabId, { newWindowId, newPosition }) => {
-	const list = windowTabs.get(newWindowId)
-	if (!list) {
-		void hydrateWindowTabs(newWindowId).catch(() => {})
-		return
-	}
-	const existing = list.indexOf(tabId)
-	if (existing !== -1) list.splice(existing, 1)
-	list.splice(Math.min(newPosition, list.length), 0, tabId)
-})
-
-chrome.tabs.onDetached.addListener((tabId, { oldWindowId }) => {
-	const list = windowTabs.get(oldWindowId)
-	if (!list) return
-	const idx = list.indexOf(tabId)
-	if (idx !== -1) list.splice(idx, 1)
-})
-
-chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
-	lastFocusedWindowId = windowId
-	// Don't let stale in-flight onActivated events roll back rapid optimistic Ctrl+j/k stepping.
-	if (!(inFlightStepsByWindow.get(windowId) ?? 0)) {
-		activeTabByWindow.set(windowId, tabId)
-	}
-	void touchMru(tabId).catch(() => {})
-})
+if (!bridge) trackTabOrder()
 
 chrome.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => {
 	if (isWindowClosing) {
@@ -241,7 +246,6 @@ chrome.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => {
 		}
 	}
 	stopCrossFrameHints(tabId)
-	void removeMru(tabId).catch(() => {})
 	void forgetTabGoogleAccount(tabId).catch(() => {})
 	void clearTabIgnore(tabId).catch(() => {})
 })
@@ -308,8 +312,14 @@ function handleStepCommand(delta: number, cmdTab?: chrome.tabs.Tab): void {
 			activePalettePort = null
 		}
 	}
-	void stepWindowFast(cmdTab?.windowId, cmdTab?.id, delta)
+	if (bridge) void ardiaTab({ action: "step", delta })
+	else void stepWindowFast(cmdTab?.windowId, cmdTab?.id, delta)
 }
+
+connectArdia((command) => {
+	if (command === ARDIA_COMMANDS.tabNext) handleStepCommand(1)
+	else if (command === ARDIA_COMMANDS.tabPrev) handleStepCommand(-1)
+})
 
 chrome.commands.onCommand.addListener((command, tab) => {
 	if (command === "toggle-ignore") {
@@ -346,7 +356,8 @@ const COMMAND_TO_REQUEST: Record<string, BgRequest> = {
 
 const HANDLERS: RequestHandlerMap = {
 	"tab.close": async (req, tab) => {
-		const id = req.tabId ?? tab?.id
+		if (bridge && typeof req.tabId !== "number") return ardiaTab({ action: "close", id: req.tabId })
+		const id = typeof req.tabId === "number" ? req.tabId : tab?.id
 		if (id !== undefined) await chrome.tabs.remove(id)
 		return { ok: true }
 	},
@@ -355,10 +366,12 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true, toast: "Restored closed tab" }
 	},
 	"tab.step": async (req, tab) => {
+		if (bridge) return ardiaTab({ action: "step", delta: req.delta })
 		await stepWindowFast(tab?.windowId, tab?.id, req.delta)
 		return { ok: true }
 	},
 	"tab.edge": async (req, tab) => {
+		if (bridge) return ardiaTab({ action: "edge", edge: req.edge })
 		if (!tab) return { ok: false }
 		const list = windowTabs.get(tab.windowId) ?? (await hydrateWindowTabs(tab.windowId))
 		const targetId = req.edge === "first" ? list[0] : list[list.length - 1]
@@ -369,6 +382,7 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true }
 	},
 	"tab.alternate": async (_req, tab) => {
+		if (bridge) return ardiaTab({ action: "alternate" })
 		for (const id of await getMru()) {
 			if (id === tab?.id) continue
 			try {
@@ -386,6 +400,7 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true, toast: "No previous tab" }
 	},
 	"tab.open": async (req, tab) => {
+		if (bridge && req.newTab) return ardiaTab({ action: "open", url: req.url, background: req.active === false })
 		if (req.newTab) {
 			await chrome.tabs.create({
 				url: req.url,
@@ -402,12 +417,14 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true }
 	},
 	"tab.activate": async (req) => {
+		if (typeof req.tabId === "string") return ardiaTab({ action: "activate", id: req.tabId })
 		if (req.windowId !== undefined) activeTabByWindow.set(req.windowId, req.tabId)
 		await chrome.tabs.update(req.tabId, { active: true })
 		if (req.windowId !== undefined) await chrome.windows.update(req.windowId, { focused: true })
 		return { ok: true }
 	},
 	"tab.duplicate": async (_req, tab) => {
+		if (bridge) return { ...(await ardiaTab({ action: "duplicate" })), toast: "Duplicated tab" }
 		if (tab?.id !== undefined) await chrome.tabs.duplicate(tab.id)
 		return { ok: true, toast: "Duplicated tab" }
 	},
@@ -466,9 +483,14 @@ const HANDLERS: RequestHandlerMap = {
 		return { ok: true, ignored: await setTabIgnore(tab, req.enabled) }
 	},
 	"mode.getIgnore": async (_req, tab) => ({ ok: true, ignored: tab ? await isTabIgnored(tab) : false }),
-	"hints.start": (req, tab) => {
+	"hints.start": async (req, tab) => {
 		if (tab?.id === undefined) return { ok: false }
+		if (!req.framesReady) await injectFrames(tab.id)
 		startCrossFrameHints(tab.id, req.action)
+		return { ok: true }
+	},
+	"frames.inject": async (_req, tab) => {
+		if (tab?.id !== undefined) await injectFrames(tab.id)
 		return { ok: true }
 	},
 	"hints.frameReady": (req, _tab, sender) => {
@@ -502,6 +524,7 @@ async function dispatch<K extends BgRequest["type"]>(
 	req: Extract<BgRequest, { type: K }>,
 	sender: chrome.runtime.MessageSender,
 ): Promise<BgResponse> {
+	await settingsReady
 	const tab = await resolveCurrentTab(sender.tab)
 	const handler = HANDLERS[req.type] as (
 		r: Extract<BgRequest, { type: K }>,

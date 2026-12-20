@@ -1,4 +1,4 @@
-import { getCachedTheme, loadOmarchyTheme, themeToCssVars } from "../shared/theme"
+import { getCachedTheme, themeToCssVars } from "../shared/theme"
 
 let host: HTMLDivElement | null = null
 let shadow: ShadowRoot | null = null
@@ -76,9 +76,6 @@ export function applyHudTheme(): void {
 export function showToast(message: string, durationMs = 1800, tone: "normal" | "accent" | "warn" = "normal"): void {
 	if (window !== window.top) return
 	ensureMounted()
-	void loadOmarchyTheme().then(({ changed }) => {
-		if (changed) applyHudTheme()
-	})
 	if (!toastEl) return
 	toastEl.textContent = message
 	toastEl.className = tone === "normal" ? "pill visible" : `pill visible ${tone}`
@@ -96,9 +93,6 @@ export function setModeBadge(label: string | null, tone: "accent" | "warn" = "ac
 		return
 	}
 	ensureMounted()
-	void loadOmarchyTheme().then(({ changed }) => {
-		if (changed) applyHudTheme()
-	})
 	if (!badgeEl) return
 	badgeEl.textContent = label
 	badgeEl.className = `pill visible ${tone}`

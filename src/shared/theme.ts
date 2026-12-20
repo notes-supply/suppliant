@@ -1,31 +1,17 @@
 import defaultTheme from "./default-theme.json"
 import type { SuppliantTheme } from "./types"
 
-let cachedSignature = ""
 let cachedTheme: SuppliantTheme = defaultTheme as SuppliantTheme
 
 export function getCachedTheme(): SuppliantTheme {
 	return cachedTheme
 }
 
-/**
- * Lazily fetches theme.json (symlinked to Omarchy's rendered theme).
- * Cheap: returns immediately if the raw JSON hasn't changed.
- */
-export async function loadOmarchyTheme(): Promise<{ theme: SuppliantTheme; changed: boolean }> {
-	try {
-		const url = chrome.runtime.getURL("theme.json")
-		const res = await fetch(url, { cache: "no-store" })
-		if (!res.ok) return { theme: cachedTheme, changed: false }
-		const raw = await res.text()
-		if (raw === cachedSignature) return { theme: cachedTheme, changed: false }
-		const parsed = JSON.parse(raw) as Partial<SuppliantTheme>
-		cachedTheme = { ...(defaultTheme as SuppliantTheme), ...parsed }
-		cachedSignature = raw
-		return { theme: cachedTheme, changed: true }
-	} catch {
-		return { theme: cachedTheme, changed: false }
-	}
+export function setTheme(theme?: Partial<SuppliantTheme> | null): boolean {
+	const next = { ...(defaultTheme as SuppliantTheme), ...(theme ?? {}) }
+	if (JSON.stringify(next) === JSON.stringify(cachedTheme)) return false
+	cachedTheme = next
+	return true
 }
 
 export function themeToCssVars(t: SuppliantTheme): string {

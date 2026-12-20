@@ -1,68 +1,75 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, unlinkSync, watch, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { shareSiteMatches } from "./src/shared/share-sites"
+import { regexToPattern } from "./src/shared/url-match"
 
 const root = import.meta.dir
-const dist = join(root, "dist")
 const isDev = process.argv.includes("--dev")
+const isRelease = process.argv.includes("--release")
+const forArdia = process.argv.includes("--ardia")
+const pluginDir = isRelease ? join(root, "release", "ardia", "suppliant") : join(root, "dist-ardia", "suppliant")
+const dist = forArdia ? join(pluginDir, "extension") : isRelease ? join(root, "release", "chromium") : join(root, "dist")
 
 const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state")
 const userConfigDir = join(configHome, "suppliant")
-const userConfigFile = process.env.SUPPLIANT_CONFIG || join(userConfigDir, "config.ts")
+const userConfigFiles = process.env.SUPPLIANT_CONFIG
+	? [process.env.SUPPLIANT_CONFIG]
+	: [join(userConfigDir, "config.json"), join(userConfigDir, "config.ts")]
 const userThemeFile = join(userConfigDir, "theme.json")
 const omarchyThemeFile = join(stateHome, "omarchy", "current", "theme", "suppliant-theme.json")
 
 const entrypoints = [
 	{ in: join(root, "src", "background", "index.ts"), out: "background.js", format: "esm" as const },
 	{ in: join(root, "src", "content", "index.ts"), out: "content.js", format: "iife" as const },
+	{ in: join(root, "src", "content", "frame.ts"), out: "frame.js", format: "iife" as const },
 	{ in: join(root, "src", "content", "share-buttons.ts"), out: "share-buttons.js", format: "iife" as const },
-	{ in: join(root, "src", "newtab", "newtab.ts"), out: "newtab.js", format: "esm" as const },
+	...(forArdia ? [] : [{ in: join(root, "src", "newtab", "newtab.ts"), out: "newtab.js", format: "esm" as const }]),
 	{ in: join(root, "src", "popup", "popup.ts"), out: "popup.js", format: "esm" as const },
 ]
 
-// Swaps `./user-config` for `$XDG_CONFIG_HOME/suppliant/config.ts` (or `$SUPPLIANT_CONFIG`)
-// when present, falling back cleanly to the empty `src/user-config.ts` stub on fresh clones.
-const xdgUserConfigPlugin: Bun.BunPlugin = {
-	name: "suppliant-xdg-config",
-	setup(build) {
-		build.onResolve({ filter: /^\.\/user-config$/ }, () => {
-			if (existsSync(userConfigFile)) return { path: userConfigFile }
-			return { path: join(root, "src", "user-config.ts") }
-		})
-		// Allow user config files under ~/.config/suppliant/ to `import type { ... } from "suppliant"`
-		build.onResolve({ filter: /^suppliant$/ }, () => ({
-			path: join(root, "src", "config.defaults.ts"),
-		}))
-	},
+interface UserConfig {
+	file: string
+	value: Record<string, unknown>
 }
 
-function resolveThemeSource(): string | null {
-	if (existsSync(userThemeFile)) return userThemeFile
-	if (existsSync(omarchyThemeFile)) return omarchyThemeFile
-	return null
+async function readUserConfig(): Promise<UserConfig | null> {
+	if (isRelease) return null
+	const file = userConfigFiles.find((candidate) => existsSync(candidate))
+	if (!file) return null
+	if (file.endsWith(".json")) return { file, value: JSON.parse(readFileSync(file, "utf8")) }
+	const mod = await import(`${file}?t=${Date.now()}`)
+	return { file, value: (mod.default ?? {}) as Record<string, unknown> }
 }
 
-function ensureThemeFile(): string {
+function writeJson(path: string, value: unknown): void {
+	const text = JSON.stringify(value, (_key, v: unknown) => (v instanceof RegExp ? regexToPattern(v) : v), 2)
+	writeFileSync(path, `${text}\n`)
+}
+
+function writeConfigFile(userConfig: UserConfig | null): void {
+	const dest = join(dist, "config.json")
+	if (userConfig) writeJson(dest, userConfig.value)
+	else rmSync(dest, { force: true })
+}
+
+function writeThemeFile(): string {
 	const dest = join(dist, "theme.json")
-	try {
-		if (lstatSync(dest)) unlinkSync(dest)
-	} catch {
-		// Destination does not exist yet.
-	}
+	rmSync(dest, { force: true })
+	if (isRelease) return "built-in default"
 	// Always copy (never symlink): Chromium blocks extension fetches to symlink targets outside dist/.
-	const liveSource = resolveThemeSource()
-	if (liveSource) {
-		copyFileSync(liveSource, dest)
-		return liveSource
+	for (const source of [userThemeFile, omarchyThemeFile]) {
+		if (existsSync(source)) {
+			copyFileSync(source, dest)
+			return source
+		}
 	}
-	copyFileSync(join(root, "src", "shared", "default-theme.json"), dest)
 	return "built-in default"
 }
 
 function syncUserConfigTypes(): void {
-	if (!existsSync(userConfigDir)) return
+	if (!existsSync(join(userConfigDir, "config.ts"))) return
 	const tsconfigPath = join(userConfigDir, "tsconfig.json")
 	const tsconfig = {
 		compilerOptions: {
@@ -87,82 +94,98 @@ function syncUserConfigTypes(): void {
 	}
 }
 
-async function writeManifest(): Promise<boolean> {
-	const raw = await Bun.file(join(root, "manifest.json")).text()
-	const manifest = JSON.parse(raw) as {
-		host_permissions?: string[]
-		content_scripts?: Array<Record<string, unknown> & { matches?: string[] }>
+interface Manifest {
+	version: string
+	host_permissions?: string[]
+	content_scripts?: Array<Record<string, unknown> & { matches?: string[]; js?: string[] }>
+	chrome_url_overrides?: unknown
+	commands?: Record<string, unknown>
+}
+
+async function writeManifest(userConfig: UserConfig | null): Promise<{ manifest: Manifest; chromeUrls: boolean }> {
+	const manifest = JSON.parse(await Bun.file(join(root, "manifest.json")).text()) as Manifest
+	const chromeUrls = !forArdia && (process.env.SUPPLIANT_CHROME_URLS === "1" || Boolean(userConfig?.value.enableChromeUrls))
+	if (chromeUrls) {
+		manifest.host_permissions?.push("chrome://*/*")
+		for (const script of manifest.content_scripts ?? []) script.matches?.push("chrome://*/*")
 	}
-	let enableChromeUrls = process.env.SUPPLIANT_CHROME_URLS === "1"
-	if (!enableChromeUrls && existsSync(userConfigFile)) {
-		try {
-			const mod = await import(`${userConfigFile}?t=${Date.now()}`)
-			enableChromeUrls = Boolean(mod?.default?.enableChromeUrls)
-		} catch {
-			// ignore
-		}
+	if (forArdia) {
+		delete manifest.chrome_url_overrides
+		delete manifest.commands?.["tab-next"]
+		delete manifest.commands?.["tab-prev"]
 	}
-	if (enableChromeUrls) {
-		if (manifest.host_permissions && !manifest.host_permissions.includes("chrome://*/*")) {
-			manifest.host_permissions.push("chrome://*/*")
-		}
-		const first = manifest.content_scripts?.[0]
-		if (first?.matches && !first.matches.includes("chrome://*/*")) {
-			first.matches.push("chrome://*/*")
-		}
-	}
-	manifest.content_scripts?.push({
-		matches: shareSiteMatches(),
-		js: ["share-buttons.js"],
-		run_at: "document_start",
-		all_frames: true,
-		world: "MAIN",
-	})
+	manifest.content_scripts?.push(
+		{
+			matches: shareSiteMatches(),
+			js: ["frame.js"],
+			run_at: "document_start",
+			all_frames: true,
+		},
+		{
+			matches: shareSiteMatches(),
+			js: ["share-buttons.js"],
+			run_at: "document_start",
+			all_frames: true,
+			world: "MAIN",
+		},
+	)
 	writeFileSync(join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
-	return enableChromeUrls
+	return { manifest, chromeUrls }
+}
+
+async function bundle(entry: string, outdir: string, naming: string, format: "esm" | "iife", external: string[] = []) {
+	const result = await Bun.build({
+		entrypoints: [entry],
+		outdir,
+		naming,
+		target: "browser",
+		format,
+		minify: !isDev,
+		sourcemap: isDev ? "inline" : "none",
+		external,
+	})
+	if (!result.success) {
+		for (const log of result.logs) console.error(log)
+		throw new Error(`Failed to bundle ${entry}`)
+	}
+}
+
+async function writePlugin(version: string): Promise<void> {
+	await bundle(join(root, "ardia", "main.ts"), pluginDir, "main.js", "esm", ["ardia/*"])
+	const plugin = JSON.parse(readFileSync(join(root, "ardia", "plugin.json"), "utf8")) as { version: string }
+	plugin.version = version
+	writeFileSync(join(pluginDir, "plugin.json"), `${JSON.stringify(plugin, null, 2)}\n`)
 }
 
 async function buildOnce() {
 	const started = performance.now()
+	rmSync(dist, { recursive: true, force: true })
 	mkdirSync(dist, { recursive: true })
 
-	for (const entry of entrypoints) {
-		const result = await Bun.build({
-			entrypoints: [entry.in],
-			outdir: dist,
-			naming: entry.out,
-			target: "browser",
-			format: entry.format,
-			minify: !isDev,
-			sourcemap: isDev ? "inline" : "none",
-			plugins: [xdgUserConfigPlugin],
-		})
-		if (!result.success) {
-			for (const log of result.logs) console.error(log)
-			throw new Error(`Failed to bundle ${entry.in}`)
-		}
-	}
+	for (const entry of entrypoints) await bundle(entry.in, dist, entry.out, entry.format)
 
-	const chromeUrlsEnabled = await writeManifest()
-	copyFileSync(join(root, "src", "newtab", "newtab.html"), join(dist, "newtab.html"))
+	const userConfig = await readUserConfig()
+	const { manifest, chromeUrls } = await writeManifest(userConfig)
+	if (!forArdia) copyFileSync(join(root, "src", "newtab", "newtab.html"), join(dist, "newtab.html"))
 	copyFileSync(join(root, "src", "popup", "popup.html"), join(dist, "popup.html"))
 	copyFileSync(join(root, "vendor", "sharing-links", "links_bg.wasm"), join(dist, "links_bg.wasm"))
-	const themeSource = ensureThemeFile()
+	writeConfigFile(userConfig)
+	const themeSource = writeThemeFile()
 	syncUserConfigTypes()
+	if (forArdia) await writePlugin(manifest.version)
 
 	const elapsed = (performance.now() - started).toFixed(1)
-	const modeLabel = isDev ? "dev" : "release/minified"
-	const cfgLabel = existsSync(userConfigFile) ? userConfigFile : "defaults"
+	const modeLabel = `${isDev ? "dev" : "minified"}${isRelease ? ", release" : ""}${forArdia ? ", Ardia plugin" : ""}`
 	console.log(`[suppliant] built ${entrypoints.length} bundles (${modeLabel}) in ${elapsed}ms`)
-	console.log(`  config: ${cfgLabel} (chrome:// URLs: ${chromeUrlsEnabled ? "on" : "off"})`)
+	console.log(`  config: ${userConfig?.file ?? "defaults"} (chrome:// URLs: ${chromeUrls ? "on" : "off"})`)
 	console.log(`  theme:  ${themeSource}`)
-	console.log(`  output: ${resolve(dist)}`)
+	console.log(`  output: ${resolve(forArdia ? pluginDir : dist)}`)
 }
 
 await buildOnce()
 
 if (process.argv.includes("--watch")) {
-	console.log("[suppliant] watching src/, manifest.json, and user config...")
+	console.log("[suppliant] watching src/, ardia/, manifest.json, and user config...")
 	let timer: ReturnType<typeof setTimeout> | undefined
 	const schedule = () => {
 		if (timer) clearTimeout(timer)
@@ -171,8 +194,8 @@ if (process.argv.includes("--watch")) {
 		}, 40)
 	}
 	watch(join(root, "src"), { recursive: true }, schedule)
+	watch(join(root, "ardia"), { recursive: true }, schedule)
 	watch(join(root, "manifest.json"), schedule)
-	if (existsSync(dirname(userConfigFile))) {
-		watch(dirname(userConfigFile), schedule)
-	}
+	if (existsSync(userConfigDir)) watch(userConfigDir, schedule)
+	if (existsSync(dirname(omarchyThemeFile))) watch(dirname(omarchyThemeFile), schedule)
 }

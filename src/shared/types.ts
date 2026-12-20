@@ -38,13 +38,15 @@ export interface GoogleAppConfig {
 	origin: string
 }
 
+export type TabRef = number | string
+
 export interface PaletteItem {
 	id: string
 	kind: "tab" | "bookmark" | "history" | "command" | "search" | "google"
 	title: string
 	subtitle: string
 	url?: string
-	tabId?: number
+	tabId?: TabRef
 	windowId?: number
 	active?: boolean
 	pinned?: boolean
@@ -99,13 +101,13 @@ export type ActionId =
 	| `google.new:${string}:${string}`
 
 export type BgRequest =
-	| { type: "tab.close"; tabId?: number }
+	| { type: "tab.close"; tabId?: TabRef }
 	| { type: "tab.restore" }
 	| { type: "tab.step"; delta: number }
 	| { type: "tab.edge"; edge: "first" | "last" }
 	| { type: "tab.alternate" }
 	| { type: "tab.open"; url: string; newTab: boolean; active?: boolean }
-	| { type: "tab.activate"; tabId: number; windowId?: number }
+	| { type: "tab.activate"; tabId: TabRef; windowId?: number }
 	| { type: "tab.duplicate" }
 	| { type: "tab.pin" }
 	| { type: "tab.mute" }
@@ -120,7 +122,8 @@ export type BgRequest =
 	| { type: "command.run"; commandId: string }
 	| { type: "mode.toggleIgnore"; enabled?: boolean }
 	| { type: "mode.getIgnore" }
-	| { type: "hints.start"; action: HintAction }
+	| { type: "hints.start"; action: HintAction; framesReady: boolean }
+	| { type: "frames.inject" }
 	| { type: "hints.frameReady"; sessionId: number; count: number }
 	| { type: "hints.key"; sessionId: number; key: string }
 	| { type: "hints.stop"; sessionId: number }

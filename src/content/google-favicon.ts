@@ -1,8 +1,7 @@
 import { config } from "../config"
-import { getCachedTheme, loadOmarchyTheme } from "../shared/theme"
+import { getCachedTheme } from "../shared/theme"
 import type { BgRequest, GoogleAccountConfig } from "../shared/types"
 
-const GOOGLE_ORIGINS = new Set(config.googleApps.map((a) => a.origin))
 
 let lastSignature = ""
 let originalFaviconHref: string | null = null
@@ -116,7 +115,6 @@ async function paintFaviconDot(account: GoogleAccountConfig): Promise<void> {
 }
 
 async function syncGoogleAccountIndicator(): Promise<void> {
-	await loadOmarchyTheme()
 	const account = detectAccountInPage()
 	const msg: BgRequest = { type: "google.reportAccount", accountKey: account?.key ?? null }
 	void chrome.runtime.sendMessage(msg).catch(() => {})
@@ -127,7 +125,7 @@ async function syncGoogleAccountIndicator(): Promise<void> {
 
 export function initGoogleFaviconDecorator(signal: AbortSignal): void {
 	if (window !== window.top) return
-	if (!GOOGLE_ORIGINS.has(location.origin)) return
+	if (!config.googleApps.some((app) => app.origin === location.origin)) return
 
 	let timer: ReturnType<typeof setTimeout> | undefined
 	let titleObserver: MutationObserver | null = null

@@ -1,9 +1,10 @@
 import { PaletteWidget } from "../content/palette"
-import { getCachedTheme, loadOmarchyTheme, themeToCssVars } from "../shared/theme"
+import { loadSettings } from "../settings"
+import { getCachedTheme, themeToCssVars } from "../shared/theme"
 import type { BgRequest, BgResponse, TabPushMessage } from "../shared/types"
 
 async function boot(): Promise<void> {
-	await loadOmarchyTheme()
+	await loadSettings()
 	document.documentElement.style.cssText = themeToCssVars(getCachedTheme())
 
 	const mount = document.getElementById("mount")

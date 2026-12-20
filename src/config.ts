@@ -1,5 +1,4 @@
-import { compileSiteRules, resolveConfig } from "./config.defaults"
-import userConfig from "./user-config"
+import { type CompiledSiteRule, compileSiteRules, resolveConfig, type SuppliantConfig, type SuppliantConfigOverride } from "./config.defaults"
 
 export type {
 	CompiledSiteRule,
@@ -12,5 +11,10 @@ export type {
 } from "./config.defaults"
 export { compileSiteRules, defaultConfig, resolveConfig, resolveSiteBehavior } from "./config.defaults"
 
-export const config = resolveConfig(userConfig)
-export const compiledSiteRules = compileSiteRules(config.siteRules)
+export let config: SuppliantConfig = resolveConfig()
+export let compiledSiteRules: CompiledSiteRule[] = compileSiteRules(config.siteRules)
+
+export function applyConfig(override?: SuppliantConfigOverride): void {
+	config = resolveConfig(override)
+	compiledSiteRules = compileSiteRules(config.siteRules)
+}

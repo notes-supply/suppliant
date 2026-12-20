@@ -3,9 +3,9 @@ import type { GoogleAccountConfig, GoogleAppConfig } from "../shared/types"
 
 const CACHE_STORAGE_KEY = "suppliant_google_tab_accounts"
 
-const accountsByKey = new Map<string, GoogleAccountConfig>(config.googleAccounts.map((a) => [a.key, a]))
-const appsByKey = new Map<string, GoogleAppConfig>(config.googleApps.map((a) => [a.key, a]))
-const googleOrigins = new Set(config.googleApps.map((a) => a.origin))
+const accountByKey = (key: string): GoogleAccountConfig | undefined => config.googleAccounts.find((a) => a.key === key)
+const appByKey = (key: string): GoogleAppConfig | undefined => config.googleApps.find((a) => a.key === key)
+const isGoogleOrigin = (origin: string): boolean => config.googleApps.some((a) => a.origin === origin)
 
 // In-memory mirror backed by chrome.storage.session so MV3 service worker restarts stay fast.
 let accountCache: Record<string, string> | null = null
@@ -48,7 +48,7 @@ function detectFromTabMetadata(tab: chrome.tabs.Tab): GoogleAccountConfig | unde
 	} catch {
 		return undefined
 	}
-	if (!googleOrigins.has(url.origin)) return undefined
+	if (!isGoogleOrigin(url.origin)) return undefined
 
 	const authuser = url.searchParams.get("authuser")?.toLowerCase()
 	if (authuser) {
@@ -86,12 +86,12 @@ export async function getGoogleAccountForTab(
 		const cache = await getCache()
 		const cachedKey = cache[String(tab.id)]
 		if (cachedKey) {
-			const cached = accountsByKey.get(cachedKey)
+			const cached = accountByKey(cachedKey)
 			if (cached) {
 				// Confirm tab is still on a Google app origin
 				try {
 					const origin = new URL(tab.url || tab.pendingUrl || "").origin
-					if (googleOrigins.has(origin)) return cached
+					if (isGoogleOrigin(origin)) return cached
 				} catch {
 					// ignore
 				}
@@ -130,8 +130,8 @@ export async function openOrCycleGoogleApp(
 	appKey: string,
 	forceNew = false,
 ): Promise<string> {
-	const account = accountsByKey.get(accountKey)
-	const app = appsByKey.get(appKey)
+	const account = accountByKey(accountKey)
+	const app = appByKey(appKey)
 	if (!account || !app) {
 		throw new Error(`Unknown Google shortcut: ${accountKey}${appKey}`)
 	}
