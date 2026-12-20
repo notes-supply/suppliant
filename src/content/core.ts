@@ -183,8 +183,6 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		return false
 	}
 
-	const requestedFrames = new WeakSet<Element>()
-
 	function requestFrames(): void {
 		if (modes.mode !== "ignore") void sendBg({ type: "frames.inject" })
 	}
@@ -192,20 +190,14 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	window.addEventListener(
 		"blur",
 		() => {
-			const focused = getDeepActiveElement()
-			if (!focused || !isFrameElement(focused) || requestedFrames.has(focused) || modes.mode === "ignore") return
-			requestedFrames.add(focused)
-			requestFrames()
+			if (isFrameElement(getDeepActiveElement())) requestFrames()
 		},
 		{ signal },
 	)
 	document.addEventListener(
 		"load",
 		(event) => {
-			const frame = event.target as Element
-			if (!isFrameElement(frame)) return
-			requestedFrames.delete(frame)
-			if (!isTop || isFrameElement(getDeepActiveElement())) requestFrames()
+			if (isFrameElement(event.target as Element) && (!isTop || isFrameElement(getDeepActiveElement()))) requestFrames()
 		},
 		{ capture: true, signal },
 	)

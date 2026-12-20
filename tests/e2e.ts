@@ -436,11 +436,27 @@ async function run(): Promise<void> {
 		await nested.call("Input.dispatchMouseEvent", { type: "mousePressed", ...spot, button: "left", clickCount: 1 })
 		await nested.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...spot, button: "left", clickCount: 1 })
 	}
-	await clickAt(
-		await nested.evaluate<{ x: number; y: number }>(
+	const siblingSpot = () =>
+		nested.evaluate<{ x: number; y: number }>(
 			"(() => { const r = document.getElementById('sibling').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
-		),
-	)
+		)
+	await clickAt(outerSpot)
+	await Bun.sleep(300)
+	await clickAt({ x: 4, y: 4 })
+	await Bun.sleep(200)
+	await nested.evaluate("document.getElementById('sibling').src = '/iframe?while-top-focused'")
+	await Bun.sleep(500)
+	await clickAt(outerSpot)
+	await Bun.sleep(300)
+	await clickAt(await siblingSpot())
+	await Bun.sleep(400)
+	await nested.tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	assert((await overlays("document.getElementById('sibling').contentDocument")) === 1, "expected f in a sibling that navigated while unfocused to start hints")
+	await nested.tapKey("Escape", "Escape")
+	await Bun.sleep(150)
+
+	await clickAt(await siblingSpot())
 	await Bun.sleep(300)
 	await navigateInner("/iframe?while-sibling-focused")
 	await Bun.sleep(500)
