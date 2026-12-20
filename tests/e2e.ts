@@ -522,18 +522,22 @@ async function run(): Promise<void> {
 	const ignoredFrameHints = await ignored.evaluate<number>(
 		"document.querySelectorAll('[data-suppliant-overlay=hints]').length + document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
 	)
-	assert(ignoredFrameHints === 0, `expected an ignore rule to keep Suppliant out of the page's iframes, got ${ignoredFrameHints} hint overlays`)
-	await setRule(null)
-	await Bun.sleep(500)
+	assert(ignoredFrameHints === 0, `expected an ignore rule to keep Suppliant's keys out of the page's iframes, got ${ignoredFrameHints} hint overlays`)
+	await ignored.tapKey("i", "KeyI", 1)
+	await Bun.sleep(300)
 	await ignored.tapKey("f", "KeyF")
 	await Bun.sleep(300)
 	const unignoredFrameHints = await ignored.evaluate<number>(
 		"document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
 	)
-	assert(unignoredFrameHints === 1, `expected the focused iframe to work once the ignore rule is gone, got ${unignoredFrameHints}`)
+	assert(unignoredFrameHints === 1, `expected Alt+i inside the focused iframe to leave ignore mode, got ${unignoredFrameHints}`)
 	await ignored.tapKey("Escape", "Escape")
 	await Bun.sleep(150)
+	await ignored.tapKey("i", "KeyI", 1)
+	await Bun.sleep(200)
 	await ignored.evaluate("(document.activeElement?.blur(), window.focus(), 0)")
+	await setRule(null)
+	await Bun.sleep(300)
 	assert((await scrollAfterJ()) > 0, "expected removing the live ignore rule to restore keys")
 	ignored.ws.close()
 	await call("Target.closeTarget", { targetId: ignoredTarget.result.targetId })

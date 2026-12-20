@@ -14,6 +14,7 @@ export interface PaletteHost {
 	open(mode: PaletteMode): void
 	clear(): void
 	applyTheme(): void
+	prefetch(mode: PaletteMode): void
 }
 
 export interface ContentRuntime {
@@ -25,6 +26,7 @@ export interface ContentRuntime {
 export interface ContentOptions {
 	createPalette?: (runtime: ContentRuntime) => PaletteHost
 	onReady?: (runtime: ContentRuntime) => void
+	onSettingsChanged?: () => void
 }
 
 const CLEANUP_KEY = "__suppliant_cleanup__"
@@ -184,7 +186,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 	}
 
 	function requestFrames(): void {
-		if (modes.mode !== "ignore") void sendBg({ type: "frames.inject" })
+		void sendBg({ type: "frames.inject" })
 	}
 
 	window.addEventListener(
@@ -321,6 +323,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 
 			if (result.status === "pending") {
 				setModeBadge(result.buffer.join(" "))
+				if (palette && matcher.reachableActions().includes("palette.tabs")) palette.prefetch("tabs")
 				return
 			}
 
@@ -461,6 +464,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		applyHudTheme()
 		palette?.applyTheme()
 		void resolveIgnore()
+		options.onSettingsChanged?.()
 	}, signal)
 
 	if (isTop) initShareBridge(signal, sendBg, (url) => showToast(`Copied: ${url}`))

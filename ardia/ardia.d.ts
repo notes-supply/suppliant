@@ -35,6 +35,7 @@ declare module "ardia/extensions" {
 
 declare module "ardia/fs" {
 	export const changed: ArdiaEvent<{ id: number; path: string; kind: "created" | "modified" | "removed" }>
+	export function paths(): { storageDir: string; pluginDir: string; homeDir: string | null; dataDir: string | null; configDir: string | null }
 	export function readText(path: string): Promise<string>
 	export function watch(path: string): Promise<number>
 }
