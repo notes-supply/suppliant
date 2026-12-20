@@ -510,6 +510,7 @@ interface ActivePalette {
 	widget: PaletteWidget
 	port: chrome.runtime.Port | null
 	previousFocus: Element | null
+	leave: AbortController
 }
 
 /**
@@ -555,7 +556,10 @@ export class PaletteOverlay {
 			port = null
 		}
 
-		this.active = { host, widget, port, previousFocus }
+		const leave = new AbortController()
+		document.addEventListener("visibilitychange", () => document.hidden && this.deps.onRequestExit(), { signal: leave.signal })
+		window.addEventListener("blur", () => this.deps.onRequestExit(), { signal: leave.signal })
+		this.active = { host, widget, port, previousFocus, leave }
 		await widget.setMode(mode)
 	}
 
@@ -569,8 +573,9 @@ export class PaletteOverlay {
 	 */
 	clear(): void {
 		if (!this.active) return
-		const { host, widget, port, previousFocus } = this.active
+		const { host, widget, port, previousFocus, leave } = this.active
 		this.active = null
+		leave.abort()
 		try {
 			port?.disconnect()
 		} catch {

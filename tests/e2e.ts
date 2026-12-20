@@ -37,6 +37,11 @@ const server = Bun.serve({
 	port: 0,
 	fetch(req) {
 		const url = new URL(req.url)
+		if (url.pathname === "/share-embed") {
+			return new Response(`<!doctype html><html><body><iframe src="https://x.com/jack/status/20" width="240" height="80"></iframe></body></html>`, {
+				headers: { "content-type": "text/html" },
+			})
+		}
 		if (url.pathname === "/iframe") {
 			return new Response(
 				`<!doctype html><html><body><a id="iframe-link" href="#from-iframe">Iframe Link</a></body></html>`,
@@ -132,6 +137,7 @@ const proc = spawn(
 		"--ignore-certificate-errors",
 		`--host-resolver-rules=MAP x.com 127.0.0.1:${shareServer.port}, MAP github.com 127.0.0.1:${shareServer.port}, MAP sharing.sh 127.0.0.1:${shareServer.port}`,
 		`--load-extension=${distDir}`,
+		`--disable-extensions-except=${distDir}`,
 		"--extensions-on-chrome-urls",
 		"about:blank",
 	],
@@ -267,6 +273,14 @@ async function run(): Promise<void> {
 	await Bun.sleep(100)
 	const liveStep = (await evalExpr<number>("window.scrollY")) - beforeLiveStep
 	assert(liveStep === 300, `expected a live config change to apply to the open page (j = 300px), got ${liveStep}px`)
+	await worker.evaluate("chrome.storage.local.set({ suppliant_config_live: { ignoreToggleKeys: {} } })")
+	await Bun.sleep(150)
+	await call("Page.reload")
+	await Bun.sleep(900)
+	const beforeBadConfig = await evalExpr<number>("window.scrollY")
+	await tapKey("j", "KeyJ")
+	await Bun.sleep(100)
+	assert((await evalExpr<number>("window.scrollY")) > beforeBadConfig, "expected keys to keep working with a malformed config")
 	await worker.evaluate("chrome.storage.local.set({ suppliant_config_live: null })")
 	await Bun.sleep(150)
 
@@ -318,7 +332,8 @@ async function run(): Promise<void> {
 	assert(yAfterReloadKey === yAfterReload, `expected IGNORE mode to survive a reload (${yAfterReload} vs ${yAfterReloadKey})`)
 	await tapKey("i", "KeyI", 1)
 	await Bun.sleep(120)
-
+	const overrides = await worker.evaluate<Record<string, boolean>>("chrome.storage.local.get('suppliant_ignore_overrides').then((v) => v.suppliant_ignore_overrides ?? {})")
+	assert(Object.keys(overrides).length === 0, `expected Alt+i on then off to leave no override, got ${JSON.stringify(overrides)}`)
 
 	const frameSpot = await evalExpr<{ x: number; y: number }>(
 		"(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.right - 12, y: r.bottom - 12 } })()",
@@ -336,16 +351,16 @@ async function run(): Promise<void> {
 	assert(hintsAfterFrameEsc === 0, `expected Esc inside the iframe to dismiss hints, got ${hintsAfterFrameEsc}`)
 
 	await evalExpr("document.querySelector('iframe').src = '/iframe?navigated'")
-	await Bun.sleep(400)
-	await evalExpr("(document.activeElement?.blur(), window.focus(), 0)")
+	await Bun.sleep(500)
 	await tapKey("f", "KeyF")
 	await Bun.sleep(300)
 	const navigatedFrameHints = await evalExpr<number>(
 		"document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
 	)
-	assert(navigatedFrameHints === 1, `expected hints in an iframe that navigated after injection, got ${navigatedFrameHints}`)
+	assert(navigatedFrameHints === 1, `expected f in a focused iframe that navigated to start hints there, got ${navigatedFrameHints}`)
 	await tapKey("Escape", "Escape")
 	await Bun.sleep(150)
+	await evalExpr("(document.activeElement?.blur(), window.focus(), 0)")
 
 	const ignoredUrl = `${server.url.href}ignored`
 	const ignoredTarget = await call("Target.createTarget", { url: ignoredUrl })
@@ -374,9 +389,17 @@ async function run(): Promise<void> {
 		"document.querySelectorAll('[data-suppliant-overlay=hints]').length + document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
 	)
 	assert(ignoredFrameHints === 0, `expected an ignore rule to keep Suppliant out of the page's iframes, got ${ignoredFrameHints} hint overlays`)
-	await ignored.evaluate("(document.activeElement?.blur(), window.focus(), 0)")
 	await setRule(null)
-	await Bun.sleep(250)
+	await Bun.sleep(500)
+	await ignored.tapKey("f", "KeyF")
+	await Bun.sleep(300)
+	const unignoredFrameHints = await ignored.evaluate<number>(
+		"document.querySelector('iframe').contentDocument.querySelectorAll('[data-suppliant-overlay=hints]').length",
+	)
+	assert(unignoredFrameHints === 1, `expected the focused iframe to work once the ignore rule is gone, got ${unignoredFrameHints}`)
+	await ignored.tapKey("Escape", "Escape")
+	await Bun.sleep(150)
+	await ignored.evaluate("(document.activeElement?.blur(), window.focus(), 0)")
 	assert((await scrollAfterJ()) > 0, "expected removing the live ignore rule to restore keys")
 	ignored.ws.close()
 	await call("Target.closeTarget", { targetId: ignoredTarget.result.targetId })
@@ -391,6 +414,26 @@ async function run(): Promise<void> {
 	assert(httpPalette === 1, `expected palette on HTTP page, got ${httpPalette}`)
 	await tapKey("Escape", "Escape")
 	await Bun.sleep(100)
+
+	await tapKey(" ", "Space")
+	await tapKey(" ", "Space")
+	await Bun.sleep(250)
+	const coverTab = await call("Target.createTarget", { url: "about:blank" })
+	await Bun.sleep(400)
+	const hiddenPalette = await evalExpr<number>("document.querySelectorAll('[data-suppliant-overlay=palette]').length")
+	assert(hiddenPalette === 0, `expected the palette to close when its tab is hidden, got ${hiddenPalette}`)
+	await call("Target.closeTarget", { targetId: coverTab.result.targetId })
+	await Bun.sleep(200)
+	await call("Page.bringToFront")
+
+	const embedMessages = await worker.evaluate<number>("globalThis.__e2eMessages")
+	const embedTarget = await call("Target.createTarget", { url: `${server.url.href}share-embed` })
+	await Bun.sleep(1200)
+	const afterEmbed = (await worker.evaluate<number>("globalThis.__e2eMessages")) - embedMessages
+	assert(afterEmbed === 0, `expected a page with a share-site iframe to load without messaging the background, got ${afterEmbed}`)
+	await call("Target.closeTarget", { targetId: embedTarget.result.targetId })
+	await Bun.sleep(200)
+	await call("Page.bringToFront")
 
 	const activeTab = () => worker.evaluate<number>("chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((t) => t[0]?.id ?? -1)")
 	const firstTab = await activeTab()

@@ -49,7 +49,8 @@ export function storedSettings(): Readonly<Partial<Record<SettingsKey, unknown>>
 
 export async function loadSettings(): Promise<void> {
 	try {
-		Object.assign(stored, await chrome.storage.local.get(KEYS))
+		const values = await chrome.storage.local.get<Partial<Record<SettingsKey, unknown>>>(KEYS)
+		for (const key of KEYS) stored[key] = values[key]
 	} catch (err) {
 		console.warn("[suppliant] couldn't read settings", err)
 	}

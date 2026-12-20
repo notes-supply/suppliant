@@ -2,7 +2,7 @@
 
 A lean, zero-dependency, keyboard-driven MV3 extension for Chromium, and a plugin for [Ardia](https://github.com/ardia-browser/ardia).
 
-Built to stay out of the way: no frameworks, no background daemons, no idle DOM on pages, and config under `$XDG_CONFIG_HOME/suppliant/`. Page loads don't wake the background worker (Google app pages do when you've set up Google accounts), and iframes only get Suppliant once you focus one or hint across frames.
+Built to stay out of the way: no frameworks, no background daemons, no idle DOM on pages, and config under `$XDG_CONFIG_HOME/suppliant/`. Page loads don't wake the background worker, except on Google app pages when you've set up Google accounts and while a tab has Suppliant switched off with `Alt+i`. Iframes only get Suppliant once you focus one or hint across frames.
 
 ## Features
 

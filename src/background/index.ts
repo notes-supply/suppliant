@@ -100,7 +100,7 @@ async function reinjectExistingTabs(): Promise<void> {
 		if (!/^(https?:|file:|chrome:)/.test(tab.url)) continue
 		void chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ["content.js"] }).catch(() => {})
 		if (URL.canParse(tab.url) && shareSite(new URL(tab.url).hostname)) {
-			void injectFrames(tab.id)
+			void chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["share-frame.js"] }).catch(() => {})
 			void chrome.scripting
 				.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["share-buttons.js"], world: "MAIN" })
 				.catch(() => {})
@@ -131,8 +131,16 @@ async function syncPackagedSettings(): Promise<void> {
 	await storeSettings({ [SETTINGS_KEYS.config]: packagedConfig, [SETTINGS_KEYS.theme]: packagedTheme })
 }
 
+async function pruneIgnoreOverrides(): Promise<void> {
+	const live = new Set((await chrome.tabs.query({})).map((tab) => String(tab.id)))
+	const map = await getIgnoreOverrides()
+	const kept = Object.fromEntries(Object.entries(map).filter(([id]) => live.has(id)))
+	if (Object.keys(kept).length !== Object.keys(map).length) await saveIgnoreOverrides(kept)
+}
+
 chrome.runtime.onInstalled.addListener(() => {
 	if (!bridge) void hydrateAllWindows().catch(() => {})
+	void pruneIgnoreOverrides().catch(() => {})
 	void syncPackagedSettings().finally(() => reinjectExistingTabs())
 })
 
@@ -166,7 +174,9 @@ async function setTabIgnore(tab: chrome.tabs.Tab, desired?: boolean): Promise<bo
 	if (tab.id === undefined) return false
 	const next = desired !== undefined ? desired : !(await isTabIgnored(tab))
 	const map = await getIgnoreOverrides()
-	map[String(tab.id)] = next
+	const ruleIgnores = Boolean(tab.url) && resolveSiteBehavior(config.normalKeymaps, compiledSiteRules, tab.url!).initialMode === "ignore"
+	if (next === ruleIgnores) delete map[String(tab.id)]
+	else map[String(tab.id)] = next
 	await saveIgnoreOverrides(map)
 
 	const msg: TabPushMessage = { type: "mode.ignoreChanged", enabled: next }
