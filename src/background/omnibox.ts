@@ -108,7 +108,8 @@ export async function omniSearch(query: string, withSuggestions: boolean, comple
 	for (const tab of tabs) {
 		const key = pageKey(tab.url)
 		const known = pages.get(key)
-		pages.set(key, { ...(known ?? { url: tab.url, title: tab.title, visits: 0, lastVisit: 0, bookmarked: false }), tabId: tab.tabId, windowId: tab.windowId })
+		const base = known ?? { url: tab.url, title: tab.title, visits: 0, lastVisit: 0, bookmarked: false }
+		pages.set(key, { ...base, title: tab.title || base.title, tabId: tab.tabId, windowId: tab.windowId })
 	}
 	if (currentUrl) {
 		const key = pageKey(currentUrl)

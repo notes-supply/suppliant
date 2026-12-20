@@ -58,6 +58,12 @@ describe("omnibox ranking", () => {
 		expect(rejected.items[0]?.url).toBe("https://example.com/foo")
 	})
 
+	test("only completes a path when its capitalization matches", () => {
+		const pages = [page("https://example.com/foobar", "Foobar", 5)]
+		expect(rankOmni("Example.com/foo", pages, options).complete).toBe("example.com/foobar")
+		expect(rankOmni("example.com/Foo", pages, options).complete).toBeUndefined()
+	})
+
 	test("matches and shows a bookmark's own title next to the page's title", () => {
 		const library = buildLibrary(
 			[{ url: "https://docs.example.com/array", title: "Array Reference", visitCount: 3, lastVisitTime: now - day }],

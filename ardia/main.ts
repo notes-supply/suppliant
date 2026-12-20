@@ -57,7 +57,7 @@ function schedulePush(): void {
 
 const HELD_STEP_WINDOW_MS = 1000
 let lastStep = { at: 0, delta: 0 }
-let heldStepping = false
+let stepsPending = 0
 const recent: string[] = []
 const paletteClients: number[] = []
 let tabQueue: Promise<unknown> = Promise.resolve()
@@ -81,6 +81,13 @@ function dropPaletteClient(client: number): void {
 }
 
 disconnected.on(({ client }) => dropPaletteClient(client))
+
+function queuedStep(request: ArdiaTabRequest): Promise<ArdiaTabResult> {
+	stepsPending++
+	return queued(() => handleTab(request)).finally(() => {
+		stepsPending--
+	})
+}
 
 function queued<T>(run: () => Promise<T>): Promise<T> {
 	const next = tabQueue.then(run, run)
@@ -180,19 +187,13 @@ message.on((event) => {
 		const request = event.payload as ArdiaTabRequest
 		if (request.action === "heldStep") {
 			const recentStep = Date.now() - lastStep.at <= HELD_STEP_WINDOW_MS && Math.sign(lastStep.delta) === Math.sign(request.delta)
-			if (!recentStep || heldStepping) {
+			if (!recentStep || stepsPending > 0) {
 				respond({ ok: recentStep })
 				return
 			}
-			heldStepping = true
-			queued(() => handleTab(request))
-				.finally(() => {
-					heldStepping = false
-				})
-				.then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
-			return
 		}
-		queued(() => handleTab(request)).then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
+		const run = request.action === "heldStep" || request.action === "step" ? queuedStep(request) : queued(() => handleTab(request))
+		run.then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
 	} else {
 		respond(null)
 	}
@@ -209,7 +210,7 @@ command.on((event) => {
 	if (delta === 0) return
 	const paletteClient = paletteClients.at(-1)
 	if (paletteClient !== undefined) send(paletteClient, ARDIA_TOPICS.command, { command: event.command })
-	else void queued(() => handleTab({ action: "step", delta }))
+	else void queuedStep({ action: "step", delta })
 })
 
 changed.on(() => schedulePush())

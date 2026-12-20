@@ -143,12 +143,15 @@ function hostOf(url: string): string {
 export function inlineCompletion(input: string, scored: Scored[]): { text: string; page: Scored } | null {
 	if (!input || /\s/.test(input)) return null
 	const lower = input.toLowerCase()
-	const hasSlash = lower.includes("/")
+	const slash = input.indexOf("/")
+	const hasSlash = slash !== -1
 	let best: Scored | null = null
 	for (const candidate of scored) {
 		if (candidate.page.visits === 0) continue
-		const url = displayUrl(candidate.page.url).toLowerCase()
-		const fits = hasSlash ? url.startsWith(lower) : hostOf(candidate.page.url).startsWith(lower)
+		const host = hostOf(candidate.page.url)
+		const fits = hasSlash
+			? host === lower.slice(0, slash) && displayUrl(candidate.page.url).slice(host.length).startsWith(input.slice(slash))
+			: host.startsWith(lower)
 		if (fits && (!best || byRank(candidate, best) < 0)) best = candidate
 	}
 	if (!best) return null
