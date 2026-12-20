@@ -183,31 +183,21 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		return false
 	}
 
-	let framesReady = false
-
 	function requestFrames(): void {
-		if (modes.mode === "ignore") return
-		framesReady = true
-		void sendBg({ type: "frames.inject" }).then((res) => {
-			if (!res.ok) framesReady = false
-		})
+		if (modes.mode !== "ignore") void sendBg({ type: "frames.inject" })
 	}
 
-	if (isTop) {
-		window.addEventListener(
-			"blur",
-			() => {
-				if (!framesReady && isFrameElement(getDeepActiveElement())) requestFrames()
-			},
-			{ signal },
-		)
-	}
+	window.addEventListener(
+		"blur",
+		() => {
+			if (isFrameElement(getDeepActiveElement())) requestFrames()
+		},
+		{ signal },
+	)
 	document.addEventListener(
 		"load",
 		(event) => {
-			if (!isFrameElement(event.target as Element)) return
-			framesReady = false
-			if (isFrameElement(getDeepActiveElement())) requestFrames()
+			if (isFrameElement(event.target as Element) && isFrameElement(getDeepActiveElement())) requestFrames()
 		},
 		{ capture: true, signal },
 	)
@@ -218,11 +208,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			else showToast("No hintable elements", 1100)
 			return
 		}
-		const injecting = !framesReady || !isTop
-		framesReady = true
-		void sendBg({ type: "hints.start", action, framesReady: !injecting }).then((res) => {
-			if (injecting && !res.ok) framesReady = false
-		})
+		void sendBg({ type: "hints.start", action })
 	}
 
 	const runtime: ContentRuntime = {

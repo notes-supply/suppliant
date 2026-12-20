@@ -9,4 +9,11 @@ async function sendBg(req: BgRequest): Promise<BgResponse> {
 	}
 }
 
-if (window !== window.top) initShareBridge(new AbortController().signal, sendBg, () => {})
+const SHARE_FRAME_KEY = "__suppliant_share_frame__"
+const scope = window as unknown as Record<string, AbortController | undefined>
+if (window !== window.top) {
+	scope[SHARE_FRAME_KEY]?.abort()
+	const bridge = new AbortController()
+	scope[SHARE_FRAME_KEY] = bridge
+	initShareBridge(bridge.signal, sendBg, () => {})
+}

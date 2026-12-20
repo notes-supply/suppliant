@@ -108,9 +108,38 @@ async function reinjectExistingTabs(): Promise<void> {
 	}
 }
 
+const LOAD_TOKEN_KEY = "suppliant_load_token"
+let loadToken: Promise<string> | undefined
+
+function currentLoadToken(): Promise<string> {
+	loadToken ??= chrome.storage.session.get<Record<string, string>>(LOAD_TOKEN_KEY).then(async (stored) => {
+		const existing = stored[LOAD_TOKEN_KEY]
+		if (existing) return existing
+		const token = crypto.randomUUID()
+		await chrome.storage.session.set({ [LOAD_TOKEN_KEY]: token })
+		return token
+	})
+	return loadToken
+}
+
 async function injectFrames(tabId: number): Promise<boolean> {
 	try {
-		await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["frame.js"] })
+		const token = await currentLoadToken()
+		const probes = await chrome.scripting.executeScript({
+			target: { tabId, allFrames: true },
+			func: (current: string) => (window as unknown as Record<string, unknown>).__suppliantFrame === current,
+			args: [token],
+		})
+		const frameIds = probes.filter((probe) => probe.frameId !== 0 && !probe.result).map((probe) => probe.frameId)
+		if (frameIds.length === 0) return true
+		await chrome.scripting.executeScript({ target: { tabId, frameIds }, files: ["frame.js"] })
+		await chrome.scripting.executeScript({
+			target: { tabId, frameIds },
+			func: (current: string) => {
+				;(window as unknown as Record<string, unknown>).__suppliantFrame = current
+			},
+			args: [token],
+		})
 		return true
 	} catch {
 		return false
@@ -538,7 +567,7 @@ const HANDLERS: RequestHandlerMap = {
 	"mode.getIgnore": async (_req, tab) => ({ ok: true, ignored: tab ? await isTabIgnored(tab) : false }),
 	"hints.start": async (req, tab) => {
 		if (tab?.id === undefined) return { ok: false }
-		const injected = req.framesReady || (await injectFrames(tab.id))
+		const injected = await injectFrames(tab.id)
 		startCrossFrameHints(tab.id, req.action)
 		return { ok: injected }
 	},
