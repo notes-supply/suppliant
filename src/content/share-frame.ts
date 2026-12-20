@@ -10,10 +10,13 @@ async function sendBg(req: BgRequest): Promise<BgResponse> {
 }
 
 const SHARE_FRAME_KEY = "__suppliant_share_frame__"
+const SHARE_TAKEOVER_EVENT = "suppliant:share-takeover"
 const scope = window as unknown as Record<string, AbortController | undefined>
 if (window !== window.top) {
 	scope[SHARE_FRAME_KEY]?.abort()
+	document.dispatchEvent(new Event(SHARE_TAKEOVER_EVENT))
 	const bridge = new AbortController()
 	scope[SHARE_FRAME_KEY] = bridge
+	document.addEventListener(SHARE_TAKEOVER_EVENT, () => bridge.abort(), { signal: bridge.signal })
 	initShareBridge(bridge.signal, sendBg, () => {})
 }

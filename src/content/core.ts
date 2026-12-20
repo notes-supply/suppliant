@@ -30,6 +30,7 @@ export interface ContentOptions {
 }
 
 const CLEANUP_KEY = "__suppliant_cleanup__"
+const TAKEOVER_EVENT = "suppliant:takeover"
 
 function isFrameElement(el: Element | null | undefined): boolean {
 	return el?.tagName === "IFRAME" || el?.tagName === "FRAME"
@@ -38,6 +39,7 @@ function isFrameElement(el: Element | null | undefined): boolean {
 export function startContent(options: ContentOptions = {}): ContentRuntime {
 	const win = window as unknown as Record<string, (() => void) | undefined>
 	win[CLEANUP_KEY]?.()
+	document.dispatchEvent(new Event(TAKEOVER_EVENT))
 
 	const ac = new AbortController()
 	const { signal } = ac
@@ -268,6 +270,10 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		"keydown",
 		(event: KeyboardEvent) => {
 			if (!event.isTrusted) return
+			if (!chrome.runtime?.id) {
+				teardown()
+				return
+			}
 			if (!event.repeat) pressedHere.add(event.code)
 			if (modes.mode === "palette") return
 			if (ready && event.repeat && modes.mode !== "ignore" && !pressedHere.has(event.code) && !event.altKey && !event.metaKey && !event.shiftKey) {
@@ -454,6 +460,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		suppressedKeys.clear()
 	}
 	win[CLEANUP_KEY] = teardown
+	document.addEventListener(TAKEOVER_EVENT, teardown, { signal })
 
 	async function resolveIgnore(): Promise<void> {
 		if (isTop) {
