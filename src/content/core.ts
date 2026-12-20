@@ -261,11 +261,22 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		if (event.code) suppressedKeys.add(event.code)
 	}
 
+	const pressedHere = new Set<string>()
+
 	window.addEventListener(
 		"keydown",
 		(event: KeyboardEvent) => {
 			if (!event.isTrusted) return
+			if (!event.repeat) pressedHere.add(event.code)
 			if (modes.mode === "palette") return
+			if (event.repeat && !pressedHere.has(event.code) && !event.altKey && !event.metaKey && !event.shiftKey) {
+				const delta = event.code === "KeyJ" ? 1 : event.code === "KeyK" ? -1 : 0
+				if (delta !== 0) {
+					consumeKeyEvent(event)
+					void sendBg({ type: "tab.heldStep", delta })
+					return
+				}
+			}
 
 			if (modes.mode === "hint") {
 				if (hints.handleKey(event)) {
@@ -349,6 +360,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 		"keyup",
 		(event: KeyboardEvent) => {
 			if (!event.isTrusted) return
+			pressedHere.delete(event.code)
 			if (event.code && suppressedKeys.delete(event.code)) {
 				event.preventDefault()
 				event.stopImmediatePropagation()
@@ -365,6 +377,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 				if (modes.mode === "normal") modes.syncBadge()
 			}
 			suppressedKeys.clear()
+			pressedHere.clear()
 		},
 		{ signal },
 	)
@@ -410,6 +423,9 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			case "hints.stop":
 				if (modes.mode === "hint") exitTransientMode()
 				else hints.clear()
+				return false
+			case "palette.open":
+				if (palette && ready) openPalette(msg.mode)
 				return false
 		}
 		return false

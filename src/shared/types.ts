@@ -104,6 +104,7 @@ export type BgRequest =
 	| { type: "tab.close"; tabId?: TabRef }
 	| { type: "tab.restore" }
 	| { type: "tab.step"; delta: number }
+	| { type: "tab.heldStep"; delta: number }
 	| { type: "tab.edge"; edge: "first" | "last" }
 	| { type: "tab.alternate" }
 	| { type: "tab.open"; url: string; newTab: boolean; active?: boolean }
@@ -143,6 +144,7 @@ export interface BgResponse {
 export type TabPushMessage =
 	| { type: "mode.ignoreChanged"; enabled: boolean }
 	| { type: "palette.move"; delta: number }
+	| { type: "palette.open"; mode: PaletteMode }
 	| { type: "hints.prepare"; sessionId: number; action: HintAction }
 	| { type: "hints.render"; sessionId: number; labels: string[] }
 	| { type: "hints.filter"; sessionId: number; typed: string }

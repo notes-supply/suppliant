@@ -237,4 +237,10 @@ declare namespace chrome {
 			addListener(cb: (command: string, tab?: tabs.Tab) => void): void
 		}
 	}
+
+	namespace action {
+		const onClicked: {
+			addListener(cb: (tab: tabs.Tab) => void): void
+		}
+	}
 }

@@ -595,6 +595,37 @@ async function run(): Promise<void> {
 	await Bun.sleep(300)
 	await call("Page.bringToFront")
 
+	const heldTarget = await call("Target.createTarget", { url: server.url.href })
+	await Bun.sleep(900)
+	const heldTargets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ id: string; webSocketDebuggerUrl: string }>
+	const held = await cdp(heldTargets.find((t) => t.id === heldTarget.result.targetId)!.webSocketDebuggerUrl)
+	await call("Page.bringToFront")
+	await Bun.sleep(300)
+	const tabA = await activeTab()
+	await tapKey("j", "KeyJ", 2)
+	await Bun.sleep(300)
+	const tabB = await activeTab()
+	assert(tabB !== tabA, "expected Ctrl+J to switch tabs")
+	const heldRepeat = (cdpTab: typeof held) =>
+		cdpTab
+			.call("Input.dispatchKeyEvent", { type: "keyDown", key: "j", code: "KeyJ", text: "j", autoRepeat: true })
+			.then(() => cdpTab.call("Input.dispatchKeyEvent", { type: "keyUp", key: "j", code: "KeyJ" }))
+	const heldScroll = await held.evaluate<number>("window.scrollY")
+	await heldRepeat(held)
+	await Bun.sleep(300)
+	assert((await activeTab()) === tabA, "expected a held j repeat that lost Ctrl after a tab switch to keep stepping tabs")
+	assert((await held.evaluate<number>("window.scrollY")) === heldScroll, "expected the held repeat not to reach the page as j")
+	await Bun.sleep(1200)
+	const staleScroll = await evalExpr<number>("window.scrollY")
+	await heldRepeat({ call } as typeof held)
+	await Bun.sleep(300)
+	assert((await activeTab()) === tabA, "expected a stray repeat long after the last step not to switch tabs")
+	assert((await evalExpr<number>("window.scrollY")) === staleScroll, "expected the stray repeat not to scroll")
+	held.ws.close()
+	await call("Target.closeTarget", { targetId: heldTarget.result.targetId })
+	await Bun.sleep(300)
+	await call("Page.bringToFront")
+
 	// 2. Navigate to `chrome://downloads` and verify palette works there too!
 	await call("Page.navigate", { url: "chrome://downloads" })
 	await Bun.sleep(1000)
