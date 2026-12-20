@@ -26,6 +26,8 @@ declare module "ardia/chrome" {
 
 declare module "ardia/extensions" {
 	export const message: ArdiaEvent<{ client: number; topic: string; payload: unknown; requestId: number | null }>
+	export const disconnected: ArdiaEvent<{ client: number }>
+	export function send(client: number, topic: string, payload: unknown): void
 	export function broadcast(topic: string, payload: unknown): number
 	export function reply(client: number, requestId: number, payload: unknown): void
 	export function reload(): boolean
@@ -38,6 +40,8 @@ declare module "ardia/fs" {
 }
 
 declare module "ardia/tabs" {
+	export const activeChanged: ArdiaEvent<ArdiaTabInfo | null>
+	export const closed: ArdiaEvent<{ id: string }>
 	export function active(): ArdiaTabInfo | null
 	export function list(): ArdiaTabInfo[]
 	export function activate(tabId: string): Promise<void>

@@ -1,4 +1,4 @@
-import { SETTINGS_KEYS, storedSettings, storeSettings } from "../settings"
+import { SETTINGS_KEYS, sameJson, storedSettings, storeSettings } from "../settings"
 import { startContent } from "./core"
 import { initGoogleFaviconDecorator } from "./google-favicon"
 import { PaletteOverlay } from "./palette"
@@ -10,7 +10,7 @@ async function refreshPackagedTheme(): Promise<void> {
 		const res = await fetch(chrome.runtime.getURL("theme.json"), { cache: "no-store" })
 		if (!res.ok) return
 		const theme: unknown = await res.json()
-		if (JSON.stringify(theme) !== JSON.stringify(stored[SETTINGS_KEYS.theme])) {
+		if (!sameJson(theme, stored[SETTINGS_KEYS.theme])) {
 			await storeSettings({ [SETTINGS_KEYS.theme]: theme })
 		}
 	} catch {}
@@ -22,6 +22,7 @@ const runtime = startContent({
 		return {
 			open: (mode) => void overlay.open(mode),
 			clear: () => overlay.clear(),
+			applyTheme: () => overlay.applyTheme(),
 		}
 	},
 	onReady: (rt) => {

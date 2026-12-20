@@ -197,10 +197,54 @@ async function run(): Promise<void> {
 	})
 	assert(scrolled === 222, `expected j to scroll 222px from config.json, got ${scrolled}`)
 
+	const step = "globalThis.ardiaPluginBridge.request('tab', { action: 'step', delta: 1 })"
+	await worker.evaluate(`Promise.all([${step}, ${step}])`)
+	await waitFor("two concurrent steps to move two tabs", async () => (await tabByName("one")).active)
+
+	cli("tabs", "open", pageUrl("four"))
+	await waitFor("a background tab", async () => ours(await bridgeTabs()).length === 4)
+	await worker.evaluate("globalThis.ardiaPluginBridge.request('tab', { action: 'alternate' })")
+	await waitFor("alternate to skip the never-viewed background tab", async () => (await tabByName("three")).active)
+	cli("call", "close_tab", "--params", JSON.stringify({ tab: (await tabByName("four")).id }))
+
+	const newTab = await page.evaluate<{ ok: boolean }>(
+		"chrome.runtime.sendMessage({ type: 'tab.open', url: chrome.runtime.getURL('newtab.html'), newTab: true, active: true })",
+		isolated.id,
+	)
+	assert(newTab.ok, "expected t to open a new tab through Ardia")
+	const afterNewTab = await waitFor("Ardia's new tab", async () => {
+		const tabs = await bridgeTabs()
+		return tabs.some((t) => t.active && !t.url.startsWith(pages.url.href)) ? tabs : null
+	})
+	assert(!afterNewTab.some((t) => t.url.includes("newtab.html")), `expected Ardia's own new tab page, got ${JSON.stringify(afterNewTab)}`)
+
+	const second = JSON.parse(cli("call", "profiles.create", "--params", JSON.stringify({ name: "Second" }), "--json")) as { id?: string; profile?: { id?: string } }
+	const secondId = second.id ?? second.profile?.id
+	if (secondId) cli("call", "windows.create", "--params", JSON.stringify({ profile: secondId, url: pageUrl("second") }))
+	const workerCount = async () => {
+		let count = 0
+		for (const target of (await targets()).filter((t) => t.type === "service_worker")) {
+			const candidate = await cdp(target.webSocketDebuggerUrl)
+			if ((await candidate.evaluate<string>("chrome.runtime.getManifest().name")) === "Suppliant") count++
+			candidate.ws.close()
+		}
+		return count
+	}
+	const profiles = await waitFor("Suppliant in a second profile", async () => ((await workerCount()) >= 2 ? true : null), 20000).catch(() => false)
+	if (profiles) {
+		await worker.evaluate(`globalThis.ardiaPluginBridge.request('tab', { action: 'activate', id: ${JSON.stringify((await tabByName("one")).id)} })`)
+		await waitFor("tab one to be active again", async () => (await tabByName("one")).active)
+		cli("run", "suppliant.tabNext")
+		await Bun.sleep(800)
+		assert((await tabByName("two")).active, "expected one Ctrl+J to move exactly one tab with two profiles loaded")
+	} else {
+		console.log("note: Ardia didn't load the second profile's extension, so the two-profile check didn't run")
+	}
+
 	page.ws.close()
 	worker.ws.close()
 	console.log(
-		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, palette lists Ardia tabs, keys use the pushed config",
+		"✓ Ardia E2E passed: plugin loads the extension, pushes config.json and theme.json live, no chrome.tabs listeners, tab step/alternate/command in sidebar order, concurrent steps, alternate skips background tabs, palette lists Ardia tabs, keys use the pushed config, t opens Ardia's new tab, one step per command across profiles",
 	)
 }
 

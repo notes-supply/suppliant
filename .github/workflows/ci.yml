@@ -17,7 +17,7 @@ jobs:
       - id: chrome
         uses: browser-actions/setup-chrome@v1
         with:
-          chrome-version: stable
+          chrome-version: latest
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: mise run test
       - run: mise run e2e

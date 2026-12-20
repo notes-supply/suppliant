@@ -1,8 +1,8 @@
 import { call } from "ardia/browser"
 import { command } from "ardia/chrome"
-import { broadcast, message, reload, reply } from "ardia/extensions"
+import { broadcast, disconnected, message, reload, reply, send } from "ardia/extensions"
 import { changed, readText, watch } from "ardia/fs"
-import { activate, active, close, list, open } from "ardia/tabs"
+import { activate, active, activeChanged, close, closed, list, open } from "ardia/tabs"
 import {
 	ARDIA_COMMANDS,
 	ARDIA_TOPICS,
@@ -53,6 +53,38 @@ function schedulePush(): void {
 	}, 150)
 }
 
+const recent: string[] = []
+let paletteClient: number | null = null
+let tabQueue: Promise<unknown> = Promise.resolve()
+
+activeChanged.on((tab) => {
+	if (!tab) return
+	const index = recent.indexOf(tab.id)
+	if (index !== -1) recent.splice(index, 1)
+	recent.unshift(tab.id)
+	if (recent.length > 80) recent.length = 80
+})
+
+closed.on(({ id }) => {
+	const index = recent.indexOf(id)
+	if (index !== -1) recent.splice(index, 1)
+})
+
+disconnected.on(({ client }) => {
+	if (client === paletteClient) paletteClient = null
+})
+
+function queued<T>(run: () => Promise<T>): Promise<T> {
+	const next = tabQueue.then(run, run)
+	tabQueue = next.catch(() => {})
+	return next
+}
+
+async function focusTab(target: ArdiaTabInfo, current: ArdiaTabInfo | undefined): Promise<void> {
+	await activate(target.id)
+	if (current && target.windowId !== current.windowId) await call("windows.focus", { window: target.windowId })
+}
+
 function currentWindowTabs(): { tabs: ArdiaTabInfo[]; current: ArdiaTabInfo } | null {
 	const current = active()
 	if (!current) return null
@@ -92,16 +124,20 @@ async function handleTab(request: ArdiaTabRequest): Promise<ArdiaTabResult> {
 			return { ok: true }
 		}
 		case "alternate": {
-			const previous = list()
-				.filter((tab) => !tab.private && tab.id !== window?.current.id)
-				.sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0]
+			const tabs = list().filter((tab) => !tab.private && tab.id !== window?.current.id)
+			const previous =
+				recent.map((id) => tabs.find((tab) => tab.id === id)).find((tab) => tab !== undefined) ??
+				tabs.sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0]
 			if (!previous) return { ok: false, error: "No previous tab" }
-			await activate(previous.id)
+			await focusTab(previous, window?.current)
 			return { ok: true }
 		}
-		case "activate":
-			await activate(request.id)
+		case "activate": {
+			const target = list().find((tab) => tab.id === request.id)
+			if (!target) return { ok: false, error: "That tab is gone" }
+			await focusTab(target, window?.current)
 			return { ok: true }
+		}
 		case "close": {
 			const id = request.id ?? window?.current.id
 			if (id) await close(id)
@@ -121,23 +157,28 @@ message.on((event) => {
 	if (requestId === null) return
 	const respond = (value: unknown) => reply(event.client, requestId, value)
 	if (event.topic === ARDIA_TOPICS.settings) {
-		void readSettings().then((settings) => {
-			lastSettings = JSON.stringify(settings)
-			respond(settings)
-		})
+		void readSettings().then(respond)
 	} else if (event.topic === ARDIA_TOPICS.tabs) {
 		respond(listTabs())
 	} else if (event.topic === ARDIA_TOPICS.tab) {
-		handleTab(event.payload as ArdiaTabRequest).then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
+		queued(() => handleTab(event.payload as ArdiaTabRequest)).then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
 	} else {
 		respond(null)
 	}
 })
 
+message.on((event) => {
+	if (event.topic !== ARDIA_TOPICS.palette || event.requestId !== null) return
+	const open = (event.payload as { open?: unknown } | null)?.open === true
+	if (open) paletteClient = event.client
+	else if (paletteClient === event.client) paletteClient = null
+})
+
 command.on((event) => {
 	const delta = event.command === ARDIA_COMMANDS.tabNext ? 1 : event.command === ARDIA_COMMANDS.tabPrev ? -1 : 0
 	if (delta === 0) return
-	if (broadcast(ARDIA_TOPICS.command, { command: event.command }) === 0) void handleTab({ action: "step", delta })
+	if (paletteClient !== null) send(paletteClient, ARDIA_TOPICS.command, { command: event.command })
+	else void queued(() => handleTab({ action: "step", delta }))
 })
 
 changed.on(() => schedulePush())

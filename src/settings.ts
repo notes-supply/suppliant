@@ -16,9 +16,29 @@ const KEYS = Object.values(SETTINGS_KEYS)
 
 const stored: Partial<Record<SettingsKey, unknown>> = {}
 
+function canonical(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonical)
+	if (value && typeof value === "object") {
+		return Object.fromEntries(
+			Object.keys(value)
+				.sort()
+				.map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+		)
+	}
+	return value ?? null
+}
+
+export function sameJson(a: unknown, b: unknown): boolean {
+	return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
+}
+
 function apply(): void {
 	const override = stored[SETTINGS_KEYS.liveConfig] ?? stored[SETTINGS_KEYS.config] ?? undefined
-	applyConfig(override as SuppliantConfigOverride | undefined)
+	try {
+		applyConfig(override as SuppliantConfigOverride | undefined)
+	} catch (err) {
+		console.warn("[suppliant] ignoring invalid config", err)
+	}
 	const theme = stored[SETTINGS_KEYS.liveTheme] ?? stored[SETTINGS_KEYS.theme] ?? undefined
 	setTheme(theme as Partial<SuppliantTheme> | undefined)
 }
@@ -28,7 +48,11 @@ export function storedSettings(): Readonly<Partial<Record<SettingsKey, unknown>>
 }
 
 export async function loadSettings(): Promise<void> {
-	Object.assign(stored, await chrome.storage.local.get(KEYS))
+	try {
+		Object.assign(stored, await chrome.storage.local.get(KEYS))
+	} catch (err) {
+		console.warn("[suppliant] couldn't read settings", err)
+	}
 	apply()
 }
 
@@ -53,7 +77,7 @@ export async function storeSettings(values: Partial<Record<SettingsKey, unknown>
 	const current = await chrome.storage.local.get<Partial<Record<SettingsKey, unknown>>>(Object.keys(values))
 	const next: Record<string, unknown> = {}
 	for (const [key, value] of Object.entries(values)) {
-		if (JSON.stringify(current[key as SettingsKey] ?? null) !== JSON.stringify(value ?? null)) next[key] = value ?? null
+		if (!sameJson(current[key as SettingsKey], value)) next[key] = value ?? null
 	}
 	if (Object.keys(next).length > 0) await chrome.storage.local.set(next)
 }

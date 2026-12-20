@@ -12,7 +12,7 @@ const REGEX_STRING = /^\/(.+)\/([dgimsuvy]*)$/
 export function compileUrlPattern(pattern: UrlPattern): RegExp {
 	if (pattern instanceof RegExp) return pattern
 	const regex = REGEX_STRING.exec(pattern)
-	if (regex) return new RegExp(regex[1]!, regex[2])
+	if (regex) return new RegExp(regex[1]!, regex[2]!.replace(/[gy]/g, ""))
 	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")
 	return new RegExp(`^${escaped}$`, "i")
 }

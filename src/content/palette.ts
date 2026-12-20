@@ -559,6 +559,11 @@ export class PaletteOverlay {
 		await widget.setMode(mode)
 	}
 
+	applyTheme(): void {
+		if (!this.active) return
+		this.active.host.style.cssText = `all:initial;position:fixed;inset:0;z-index:2147483647;${themeToCssVars(getCachedTheme())}`
+	}
+
 	/**
 	 * Pure teardown called by ModeManager onExit (never re-enters ModeManager).
 	 */

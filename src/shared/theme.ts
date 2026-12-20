@@ -9,7 +9,7 @@ export function getCachedTheme(): SuppliantTheme {
 
 export function setTheme(theme?: Partial<SuppliantTheme> | null): boolean {
 	const next = { ...(defaultTheme as SuppliantTheme), ...(theme ?? {}) }
-	if (JSON.stringify(next) === JSON.stringify(cachedTheme)) return false
+	if (Object.keys(next).every((key) => next[key as keyof SuppliantTheme] === cachedTheme[key as keyof SuppliantTheme])) return false
 	cachedTheme = next
 	return true
 }

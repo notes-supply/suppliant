@@ -124,10 +124,7 @@ async function measure(build: { name: string; dir: string | null }, port: number
 			await worker.call("Runtime.evaluate", {
 				expression: `globalThis.__bench = { messages: 0, writes: 0 }
 					chrome.runtime.onMessage.addListener(() => { globalThis.__bench.messages++ })
-					for (const area of [chrome.storage.session, chrome.storage.local]) {
-						const set = area.set.bind(area)
-						area.set = (...a) => { globalThis.__bench.writes++; return set(...a) }
-					}`,
+					chrome.storage.onChanged.addListener(() => { globalThis.__bench.writes++ })`,
 			})
 		}
 		const counters = async () =>

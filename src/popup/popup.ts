@@ -1,11 +1,14 @@
 import { PaletteWidget } from "../content/palette"
-import { loadSettings } from "../settings"
+import { loadSettings, watchSettings } from "../settings"
 import { getCachedTheme, themeToCssVars } from "../shared/theme"
 import type { BgRequest, BgResponse, TabPushMessage } from "../shared/types"
 
 async function boot(): Promise<void> {
 	await loadSettings()
 	document.documentElement.style.cssText = themeToCssVars(getCachedTheme())
+	watchSettings(() => {
+		document.documentElement.style.cssText = themeToCssVars(getCachedTheme())
+	})
 
 	const mount = document.getElementById("mount")
 	if (!mount) return
