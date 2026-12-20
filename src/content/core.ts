@@ -270,7 +270,7 @@ export function startContent(options: ContentOptions = {}): ContentRuntime {
 			if (!event.isTrusted) return
 			if (!event.repeat) pressedHere.add(event.code)
 			if (modes.mode === "palette") return
-			if (event.repeat && modes.mode !== "ignore" && !pressedHere.has(event.code) && !event.altKey && !event.metaKey && !event.shiftKey) {
+			if (ready && event.repeat && modes.mode !== "ignore" && !pressedHere.has(event.code) && !event.altKey && !event.metaKey && !event.shiftKey) {
 				const delta = event.code === "KeyJ" ? 1 : event.code === "KeyK" ? -1 : 0
 				if (delta !== 0) {
 					const code = event.code

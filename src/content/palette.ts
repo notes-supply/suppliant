@@ -191,6 +191,7 @@ export class PaletteWidget {
 	private typed = ""
 	private appliedTyped: string | null = null
 	private allowCompletion = true
+	private submitting = false
 	private omniSeq = 0
 	private suggestTimer: ReturnType<typeof setTimeout> | undefined
 	private inputEl!: HTMLInputElement
@@ -288,10 +289,10 @@ export class PaletteWidget {
 		return this.mode === "omni" || this.mode === "omni-newtab"
 	}
 
-	private async omniQuery(typed: string, suggest: boolean, complete: boolean): Promise<void> {
+	private async omniQuery(typed: string, suggest: boolean, complete: boolean): Promise<boolean> {
 		const seq = suggest ? this.omniSeq : ++this.omniSeq
 		const res = await this.deps.sendBg({ type: "palette.omni", query: typed, suggest, complete: this.allowCompletion })
-		if (seq !== this.omniSeq || this.typed !== typed || !this.isOmni()) return
+		if (seq !== this.omniSeq || this.typed !== typed || !this.isOmni()) return false
 		const selectedId = suggest ? this.filtered[this.selectedIndex]?.id : undefined
 		this.filtered = res.items ?? []
 		this.appliedTyped = typed
@@ -305,6 +306,7 @@ export class PaletteWidget {
 			this.inputEl.value = typed + completion.slice(typed.length)
 			this.inputEl.setSelectionRange(typed.length, this.inputEl.value.length)
 		}
+		return true
 	}
 
 	private acceptCompletion(): boolean {
@@ -318,6 +320,7 @@ export class PaletteWidget {
 
 	private filterAndRender(complete = false): void {
 		const query = this.typed.trim()
+		this.appliedTyped = null
 		if (this.isOmni() && query) {
 			void this.omniQuery(this.typed, false, complete)
 			if (this.suggestTimer !== undefined) clearTimeout(this.suggestTimer)
@@ -505,20 +508,30 @@ export class PaletteWidget {
 
 		if (event.key === "Enter") {
 			event.preventDefault()
-			if (this.isOmni() && this.typed.trim() && this.appliedTyped !== this.typed) await this.omniQuery(this.typed, false, false)
-			const item = this.filtered[this.selectedIndex]
-			if (item) {
-				await this.activate(item, event.shiftKey)
-			} else if (this.inputEl.value.trim()) {
-				const url = resolveOmniInput(this.inputEl.value)
-				await this.deps.sendBg({
-					type: "tab.open",
-					url,
-					newTab: this.mode === "omni-newtab" || event.shiftKey,
-					active: true,
-				})
-				this.deps.onClose()
+			if (this.submitting) return
+			this.submitting = true
+			try {
+				await this.submit(event.shiftKey)
+			} finally {
+				this.submitting = false
 			}
+		}
+	}
+
+	private async submit(shiftNewTab: boolean): Promise<void> {
+		if (this.isOmni() && this.typed.trim() && this.appliedTyped !== this.typed && !(await this.omniQuery(this.typed, false, false))) return
+		const item = this.filtered[this.selectedIndex]
+		if (item) {
+			await this.activate(item, shiftNewTab)
+		} else if (this.inputEl.value.trim()) {
+			const url = resolveOmniInput(this.inputEl.value)
+			await this.deps.sendBg({
+				type: "tab.open",
+				url,
+				newTab: this.mode === "omni-newtab" || shiftNewTab,
+				active: true,
+			})
+			this.deps.onClose()
 		}
 	}
 

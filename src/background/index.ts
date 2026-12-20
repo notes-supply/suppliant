@@ -351,9 +351,19 @@ async function resolveCurrentTab(senderTab?: chrome.tabs.Tab): Promise<chrome.ta
  */
 const HELD_STEP_WINDOW_MS = 1000
 let lastStep = { at: 0, delta: 0 }
+let stepsPending = 0
 
 async function stepWindowFast(windowId: number | undefined, currentTabId: number | undefined, delta: number): Promise<void> {
 	lastStep = { at: Date.now(), delta }
+	stepsPending++
+	try {
+		await stepWindowNow(windowId, currentTabId, delta)
+	} finally {
+		stepsPending--
+	}
+}
+
+async function stepWindowNow(windowId: number | undefined, currentTabId: number | undefined, delta: number): Promise<void> {
 	if (initialHydration) await initialHydration
 
 	let winId = windowId ?? lastFocusedWindowId
@@ -478,6 +488,7 @@ const HANDLERS: RequestHandlerMap = {
 	"tab.heldStep": async (req, tab) => {
 		if (bridge) return ardiaTab({ action: "heldStep", delta: req.delta })
 		if (Date.now() - lastStep.at > HELD_STEP_WINDOW_MS || Math.sign(lastStep.delta) !== Math.sign(req.delta)) return { ok: false }
+		if (stepsPending > 0) return { ok: true }
 		await stepWindowFast(tab?.windowId, tab?.id, req.delta)
 		return { ok: true }
 	},
