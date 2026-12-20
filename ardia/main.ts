@@ -55,6 +55,9 @@ function schedulePush(): void {
 	}, 150)
 }
 
+const HELD_STEP_WINDOW_MS = 1000
+let lastStep = { at: 0, delta: 0 }
+let heldStepping = false
 const recent: string[] = []
 const paletteClients: number[] = []
 let tabQueue: Promise<unknown> = Promise.resolve()
@@ -116,7 +119,9 @@ function listTabs(): ArdiaTab[] {
 async function handleTab(request: ArdiaTabRequest): Promise<ArdiaTabResult> {
 	const window = currentWindowTabs()
 	switch (request.action) {
+		case "heldStep":
 		case "step": {
+			lastStep = { at: Date.now(), delta: request.delta }
 			if (!window || window.tabs.length < 2) return { ok: true }
 			const index = Math.max(0, window.tabs.findIndex((tab) => tab.id === window.current.id))
 			const count = window.tabs.length
@@ -164,7 +169,22 @@ message.on((event) => {
 	} else if (event.topic === ARDIA_TOPICS.tabs) {
 		respond(listTabs())
 	} else if (event.topic === ARDIA_TOPICS.tab) {
-		queued(() => handleTab(event.payload as ArdiaTabRequest)).then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
+		const request = event.payload as ArdiaTabRequest
+		if (request.action === "heldStep") {
+			const recentStep = Date.now() - lastStep.at <= HELD_STEP_WINDOW_MS && Math.sign(lastStep.delta) === Math.sign(request.delta)
+			if (!recentStep || heldStepping) {
+				respond({ ok: recentStep })
+				return
+			}
+			heldStepping = true
+			queued(() => handleTab(request))
+				.finally(() => {
+					heldStepping = false
+				})
+				.then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
+			return
+		}
+		queued(() => handleTab(request)).then(respond, (err: unknown) => respond({ ok: false, error: String(err) }))
 	} else {
 		respond(null)
 	}

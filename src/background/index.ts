@@ -348,7 +348,11 @@ async function resolveCurrentTab(senderTab?: chrome.tabs.Tab): Promise<chrome.ta
  * Zero-query hot-path tab switcher: reads tab order directly from RAM and
  * optimistically advances `activeTabByWindow` so rapid Ctrl+j/k taps never race.
  */
+const HELD_STEP_WINDOW_MS = 1000
+let lastStep = { at: 0, delta: 0 }
+
 async function stepWindowFast(windowId: number | undefined, currentTabId: number | undefined, delta: number): Promise<void> {
+	lastStep = { at: Date.now(), delta }
 	if (initialHydration) await initialHydration
 
 	let winId = windowId ?? lastFocusedWindowId
@@ -404,6 +408,12 @@ function handleStepCommand(delta: number, cmdTab?: chrome.tabs.Tab): void {
 	else void stepWindowFast(cmdTab?.windowId, cmdTab?.id, delta)
 }
 
+chrome.action?.onClicked.addListener((tab) => {
+	if (tab.id === undefined) return
+	const msg: TabPushMessage = { type: "palette.open", mode: "tabs" }
+	void chrome.tabs.sendMessage(tab.id, msg, { frameId: 0 }).catch(() => {})
+})
+
 connectArdia((command) => {
 	if (command === ARDIA_COMMANDS.tabNext) handleStepCommand(1)
 	else if (command === ARDIA_COMMANDS.tabPrev) handleStepCommand(-1)
@@ -457,6 +467,12 @@ const HANDLERS: RequestHandlerMap = {
 	},
 	"tab.step": async (req, tab) => {
 		if (bridge) return ardiaTab({ action: "step", delta: req.delta })
+		await stepWindowFast(tab?.windowId, tab?.id, req.delta)
+		return { ok: true }
+	},
+	"tab.heldStep": async (req, tab) => {
+		if (bridge) return ardiaTab({ action: "heldStep", delta: req.delta })
+		if (Date.now() - lastStep.at > HELD_STEP_WINDOW_MS || Math.sign(lastStep.delta) !== Math.sign(req.delta)) return { ok: false }
 		await stepWindowFast(tab?.windowId, tab?.id, req.delta)
 		return { ok: true }
 	},

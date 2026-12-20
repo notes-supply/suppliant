@@ -39,6 +39,7 @@ export interface ArdiaTab {
 
 export type ArdiaTabRequest =
 	| { action: "step"; delta: number }
+	| { action: "heldStep"; delta: number }
 	| { action: "edge"; edge: "first" | "last" }
 	| { action: "alternate" }
 	| { action: "activate"; id: string }

@@ -101,6 +101,7 @@ interface Manifest {
 	content_scripts?: Array<Record<string, unknown> & { matches?: string[]; js?: string[] }>
 	chrome_url_overrides?: unknown
 	commands?: Record<string, unknown>
+	action?: { default_popup?: string; default_title?: string }
 }
 
 async function writeManifest(userConfig: UserConfig | null): Promise<{ manifest: Manifest; chromeUrls: boolean }> {
@@ -112,6 +113,7 @@ async function writeManifest(userConfig: UserConfig | null): Promise<{ manifest:
 	}
 	if (forArdia) {
 		delete manifest.chrome_url_overrides
+		delete manifest.action?.default_popup
 		delete manifest.commands?.["tab-next"]
 		delete manifest.commands?.["tab-prev"]
 	}
